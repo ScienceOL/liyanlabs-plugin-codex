@@ -1,0 +1,311 @@
+{
+  "schema": "liyanlabs.plugin-tools/1",
+  "tools": [
+    {
+      "name": "codex.overview",
+      "description": "Inspect local Codex CLI runtime availability and discover local Codex homes, profiles, and running WSL homes.",
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "codex.account.status",
+      "description": "Read ChatGPT subscription status, rolling rate limits, credits, spend controls, reset credits, token usage summary, and local stats for a Codex home.",
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "refresh": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "codex.threads.list",
+      "description": "List persisted local Codex conversations from a Codex home with cursor pagination and filtering.",
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "cursor": { "type": "string", "maxLength": 512 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "cwd": { "type": "string", "maxLength": 1024 },
+          "archived": { "type": "boolean" },
+          "search": { "type": "string", "maxLength": 256 },
+          "modelProvider": { "type": "string", "maxLength": 128 }
+        }
+      }
+    },
+    {
+      "name": "codex.thread.read",
+      "description": "Read turns, transcript items, active turn state, and pending approvals for one local Codex thread.",
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "threadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "turnOffset": { "type": "integer", "minimum": 0 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+        }
+      }
+    },
+    {
+      "name": "codex.turn.poll",
+      "description": "Poll incremental streaming events and pending approval requests for an active or recently completed Codex turn.",
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "threadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "afterCursor": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    {
+      "name": "codex.models.list",
+      "description": "List available models and supported reasoning efforts for a Codex home.",
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      }
+    },
+    {
+      "name": "codex.auth.login_status",
+      "description": "Inspect the status of an asynchronous ChatGPT PKCE or device-code login flow.",
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["loginId"],
+        "properties": {
+          "loginId": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      }
+    },
+    {
+      "name": "codex.task.status",
+      "description": "Read a concise status summary for a Codex thread or turn.",
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "threadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "turnId": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      }
+    },
+    {
+      "name": "codex.thread.start",
+      "description": "Start a new Codex thread and asynchronously run its first turn.",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["prompt"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "cwd": { "type": "string", "minLength": 1, "maxLength": 1024 },
+          "prompt": { "type": "string", "minLength": 1, "maxLength": 65536 },
+          "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "effort": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "sandbox": { "type": "string", "enum": ["read-only", "workspace-write", "danger-full-access"] },
+          "approvalPolicy": { "type": "string", "enum": ["default", "on-request", "never", "untrusted"] },
+          "profile": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      }
+    },
+    {
+      "name": "codex.turn.send",
+      "description": "Resume an existing Codex thread and asynchronously start a new turn.",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "prompt"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "threadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "prompt": { "type": "string", "minLength": 1, "maxLength": 65536 },
+          "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "effort": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "sandbox": { "type": "string", "enum": ["read-only", "workspace-write", "danger-full-access"] },
+          "approvalPolicy": { "type": "string", "enum": ["default", "on-request", "never", "untrusted"] }
+        }
+      }
+    },
+    {
+      "name": "codex.turn.steer",
+      "description": "Inject follow-up steering input into an active Codex turn.",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "turnId", "prompt"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "threadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "turnId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "prompt": { "type": "string", "minLength": 1, "maxLength": 65536 }
+        }
+      }
+    },
+    {
+      "name": "codex.turn.interrupt",
+      "description": "Interrupt an active Codex turn.",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "threadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "turnId": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      }
+    },
+    {
+      "name": "codex.approval.respond",
+      "description": "Respond to a pending command, file change, permissions, or user-input approval request on a Codex thread.",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "approvalId", "decision"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "threadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "approvalId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "decision": { "type": "string", "enum": ["accept", "accept_for_session", "decline", "cancel"] },
+          "answers": { "type": "object" }
+        }
+      }
+    },
+    {
+      "name": "codex.thread.manage",
+      "description": "Rename, archive, unarchive, or fork an existing Codex thread.",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "action"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "threadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "action": { "type": "string", "enum": ["rename", "archive", "unarchive", "fork"] },
+          "name": { "type": "string", "minLength": 1, "maxLength": 256 }
+        }
+      }
+    },
+    {
+      "name": "codex.auth.login_start",
+      "description": "Start a ChatGPT OAuth PKCE browser login or device-code login flow for a Codex home.",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mode"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "mode": { "type": "string", "enum": ["browser_pkce", "device_code"] }
+        }
+      }
+    },
+    {
+      "name": "codex.auth.login_cancel",
+      "description": "Cancel an in-flight ChatGPT login flow.",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["loginId"],
+        "properties": {
+          "loginId": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      }
+    },
+    {
+      "name": "codex.thread.delete",
+      "description": "Permanently delete a persisted Codex thread and update the local Codex catalog.",
+      "readOnly": false,
+      "destructive": true,
+      "idempotent": false,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "threadId": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      }
+    },
+    {
+      "name": "codex.quota.reset_consume",
+      "description": "Consume a ChatGPT rate-limit reset credit to reset active rolling usage windows.",
+      "readOnly": false,
+      "destructive": true,
+      "idempotent": false,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["creditId"],
+        "properties": {
+          "homeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "creditId": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      }
+    }
+  ]
+}

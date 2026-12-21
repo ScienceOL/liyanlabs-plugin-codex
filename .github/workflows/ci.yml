@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Verify Go formatting and vet
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
+          go vet ./...
+
+      - name: Run Go tests with race detector
+        run: go test -race -count=1 ./...
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck, test, build, and verify client bundles
+        run: |
+          npm run typecheck
+          npm test
+          npm run build:client
+          npm run verify:bundle
+
+      - name: Cross-compile all four desktop targets and verify staging
+        run: node build.mjs --all --skip-pack

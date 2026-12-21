@@ -1,0 +1,607 @@
+import React from "react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  ClientModuleToolCall,
+  ClientModuleToolResult,
+  CodexClientContext,
+  ResourceProvider,
+  ResourceSnapshot,
+} from "../shared/hostTypes";
+import { registerCodexResources } from "../shared/resources";
+import { CodexWorkspaceView } from "./CodexWorkspaceView";
+
+function jsonResult(json: Record<string, unknown>): ClientModuleToolResult {
+  return { content: [{ type: "json", json }], isError: false };
+}
+
+function createMockContext(
+  onCall: (input: ClientModuleToolCall) => Promise<ClientModuleToolResult>,
+  onAction: (input: ClientModuleToolCall) => Promise<ClientModuleToolResult>,
+) {
+  const controller = new AbortController();
+  const providers = new Map<string, ResourceProvider>();
+  const records = new Map<
+    string,
+    {
+      snapshot: ResourceSnapshot<unknown>;
+      listeners: Set<() => void>;
+      abort?: AbortController;
+    }
+  >();
+
+  function getRecord(address: string) {
+    let record = records.get(address);
+    if (!record) {
+      record = {
+        snapshot: { status: "loading", value: undefined, failure: undefined },
+        listeners: new Set(),
+      };
+      records.set(address, record);
+    }
+    return record;
+  }
+
+  function startAddress(address: string) {
+    const record = getRecord(address);
+    if (record.abort) return;
+    const protocol = new URL(address).hostname;
+    const provider = providers.get(protocol);
+    if (!provider) return;
+    const runController = new AbortController();
+    record.abort = runController;
+    void (async () => {
+      for await (const frame of provider.open(address, {
+        signal: runController.signal,
+      })) {
+        if (runController.signal.aborted) break;
+        record.snapshot = frame.ok
+          ? { status: "live", value: frame.value, failure: undefined }
+          : { status: "failed", value: record.snapshot.value, failure: frame.error };
+        for (const listener of [...record.listeners]) listener();
+      }
+    })();
+  }
+
+  const ctx: CodexClientContext = {
+    signal: controller.signal,
+    effect: (factory) => {
+      const cleanupFn = factory();
+      return async () => {
+        if (typeof cleanupFn === "function") await cleanupFn();
+      };
+    },
+    connections: {
+      list: async () => [{ id: "conn-1", label: "Workstation", state: "active" }],
+    },
+    resources: {
+      register: (provider) => {
+        providers.set(provider.protocol, provider);
+        return async () => {
+          providers.delete(provider.protocol);
+        };
+      },
+      source: <Value,>(address: string) => {
+        const record = getRecord(address);
+        return {
+          getSnapshot: () => record.snapshot as ResourceSnapshot<Value>,
+          subscribe: (listener: () => void) => {
+            record.listeners.add(listener);
+            return () => record.listeners.delete(listener);
+          },
+        };
+      },
+      pin: (address, signal) => {
+        startAddress(address);
+        const release = () => {
+          const record = records.get(address);
+          record?.abort?.abort();
+          if (record) record.abort = undefined;
+        };
+        signal.addEventListener("abort", release, { once: true });
+        return release;
+      },
+    },
+    tools: {
+      call: onCall,
+      callAction: onAction,
+    },
+  };
+
+  registerCodexResources(ctx);
+  return { ctx, dispose: () => controller.abort() };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("CodexWorkspaceView", () => {
+  it("renders workspace, handles approvals, polls running turns until completion, consumes reset credits, and polls login", async () => {
+    let pollCount = 0;
+    let loginChecks = 0;
+    const actionsCalled: Array<{ toolName: string; args: Record<string, unknown> }> = [];
+
+    const threadSummary = {
+      id: "thr-1",
+      title: "Fix build pipeline",
+      preview: "Inspecting esbuild bundle",
+      cwd: "/workspace/codex-plugin",
+      model: "gpt-5.4",
+      createdAt: "2026-12-20T10:00:00Z",
+      updatedAt: "2026-12-21T10:00:00Z",
+      archived: false,
+      tokensUsed: 12500,
+      status: "running",
+      activeExternal: false,
+    };
+
+    const { ctx, dispose } = createMockContext(
+      async (input) => {
+        switch (input.toolName) {
+          case "codex.overview":
+            return jsonResult({
+              runtime: { available: true, version: "0.174.0", appServerSupported: true },
+              defaultHomeId: "default",
+              homes: [
+                {
+                  homeId: "default",
+                  label: "Primary",
+                  kind: "default",
+                  profiles: ["fast"],
+                  defaultModel: "gpt-5.4",
+                  magpieDetected: true,
+                  authMode: "chatgpt",
+                  email: "dev@liyanlabs.com",
+                  planType: "pro",
+                },
+              ],
+            });
+          case "codex.account.status":
+            return jsonResult({
+              homeId: "default",
+              authMode: "chatgpt",
+              email: "dev@liyanlabs.com",
+              planType: "pro",
+              subscriptionActiveUntil: "2027-02-01T00:00:00Z",
+              codexHeld: false,
+              rateLimits: {
+                primary: { usedPercent: 35, windowMinutes: 300, resetAfterSeconds: 3600 },
+                secondary: { usedPercent: 52, windowMinutes: 10080, resetAfterSeconds: 172800 },
+              },
+              credits: { hasCredits: true, unlimited: false, overageLimitReached: false, balance: "$20.00" },
+              resetCredits: {
+                availableCount: 1,
+                credits: [{ id: "credit-9", resetType: "primary", status: "available" }],
+              },
+              localStats: { totalThreads: 4, totalTokens: 48000, activeThreads: 1 },
+              magpie: { detected: true, gatewayConfigured: true, gatewayReachable: true, baseUrl: "http://127.0.0.1:3425" },
+              fetchedAt: "2026-12-21T10:00:00Z",
+            });
+          case "codex.models.list":
+            return jsonResult({
+              homeId: "default",
+              defaultModel: "gpt-5.4",
+              models: [{ id: "gpt-5.4", displayName: "GPT-5.4", efforts: ["low", "medium", "high"] }],
+            });
+          case "codex.threads.list":
+            return jsonResult({
+              homeId: "default",
+              threads: [threadSummary],
+              workspaces: ["/workspace/codex-plugin"],
+            });
+          case "codex.thread.read":
+            return jsonResult({
+              homeId: "default",
+              thread: threadSummary,
+              turns: [
+                {
+                  id: "turn-1",
+                  index: 0,
+                  status: "running",
+                  items: [
+                    { id: "u-1", type: "user_message", text: "Run tests" },
+                    { id: "c-1", type: "command", command: "npm test", output: "ok", exitCode: 0 },
+                  ],
+                },
+              ],
+              totalTurns: 1,
+              hasMore: false,
+              activeTurn: { turnId: "turn-1", state: "running", cursor: 1 },
+              pendingApprovals: [
+                {
+                  approvalId: "apr-cmd",
+                  threadId: "thr-1",
+                  kind: "command",
+                  title: "Allow npm run build",
+                  summary: "Execute build command",
+                  command: "npm run build",
+                  createdAt: "2026-12-21T10:00:01Z",
+                },
+              ],
+            });
+          case "codex.turn.poll":
+            pollCount += 1;
+            return jsonResult({
+              homeId: "default",
+              threadId: "thr-1",
+              turnId: "turn-1",
+              state: "completed",
+              cursor: 2,
+              events: [
+                { cursor: 2, type: "agent_delta", itemId: "msg-final", text: "All green!" },
+                { cursor: 3, type: "turn_completed" },
+              ],
+              pendingApprovals: [],
+            });
+          case "codex.auth.login_status":
+            loginChecks += 1;
+            return jsonResult({
+              loginId: "login-7",
+              homeId: "default",
+              mode: "device_code",
+              state: "completed",
+              email: "dev@liyanlabs.com",
+            });
+          default:
+            throw new Error(`Unexpected read tool ${input.toolName}`);
+        }
+      },
+      async (input) => {
+        actionsCalled.push({ toolName: input.toolName, args: input.arguments });
+        switch (input.toolName) {
+          case "codex.approval.respond":
+            return jsonResult({
+              homeId: "default",
+              threadId: "thr-1",
+              approvalId: "apr-cmd",
+              resolved: true,
+              decision: input.arguments.decision,
+            });
+          case "codex.turn.steer":
+            return jsonResult({
+              homeId: "default",
+              threadId: "thr-1",
+              turnId: "turn-1",
+              steered: true,
+            });
+          case "codex.turn.interrupt":
+            return jsonResult({
+              homeId: "default",
+              threadId: "thr-1",
+              turnId: "turn-1",
+              interrupted: true,
+            });
+          case "codex.quota.reset_consume":
+            return jsonResult({
+              homeId: "default",
+              creditId: "credit-9",
+              code: "ok",
+              windowsReset: ["primary"],
+            });
+          case "codex.auth.login_start":
+            return jsonResult({
+              loginId: "login-7",
+              homeId: "default",
+              mode: "device_code",
+              state: "pending",
+              verificationUrl: "https://auth.openai.com/device",
+              userCode: "CODE-9999",
+            });
+          default:
+            return jsonResult({});
+        }
+      },
+    );
+
+    render(<CodexWorkspaceView context={ctx} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Fix build pipeline")).toBeTruthy();
+      expect(screen.getByText("dev@liyanlabs.com")).toBeTruthy();
+      expect(screen.getByText("35% used")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("Fix build pipeline"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Allow npm run build")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => {
+      expect(
+        actionsCalled.some(
+          (entry) =>
+            entry.toolName === "codex.approval.respond" &&
+            entry.args.decision === "accept",
+        ),
+      ).toBe(true);
+    });
+
+    const steerBox = screen.getByPlaceholderText(
+      "Send steering guidance to the active turn…",
+    );
+    fireEvent.change(steerBox, { target: { value: "Skip slow tests" } });
+    fireEvent.click(screen.getByRole("button", { name: "Steer" }));
+    await waitFor(() => {
+      expect(
+        actionsCalled.some(
+          (entry) =>
+            entry.toolName === "codex.turn.steer" &&
+            entry.args.prompt === "Skip slow tests",
+        ),
+      ).toBe(true);
+    });
+
+    await waitFor(
+      () => {
+        expect(screen.getByText("All green!")).toBeTruthy();
+      },
+      { timeout: 2500 },
+    );
+    const pollsAtCompletion = pollCount;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 650));
+    });
+    expect(pollCount).toBe(pollsAtCompletion);
+
+    fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+    await waitFor(() => {
+      expect(
+        actionsCalled.some(
+          (entry) =>
+            entry.toolName === "codex.quota.reset_consume" &&
+            entry.args.creditId === "credit-9",
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign in via Device Code" }),
+    );
+    await waitFor(() => {
+      expect(screen.getByText("CODE-9999")).toBeTruthy();
+    });
+
+    await waitFor(
+      () => {
+        expect(loginChecks).toBeGreaterThanOrEqual(1);
+        expect(screen.getByText("Signed in successfully.")).toBeTruthy();
+      },
+      { timeout: 3000 },
+    );
+
+    dispose();
+  });
+
+  it("supports starting a thread, user_input approvals, thread management, and silent confirmation cancellation", async () => {
+    const actionsCalled: Array<{ toolName: string; args: Record<string, unknown> }> = [];
+    const readQueries: Array<{ toolName: string; args: Record<string, unknown> }> = [];
+
+    const existingThread = {
+      id: "thr-existing",
+      title: "Inspect gateway",
+      preview: "Check magpie status",
+      cwd: "/workspace/magpie",
+      model: "gpt-5.4",
+      createdAt: "2026-12-20T10:00:00Z",
+      updatedAt: "2026-12-21T10:00:00Z",
+      archived: false,
+      tokensUsed: 3200,
+      status: "idle",
+      activeExternal: false,
+    };
+
+    const { ctx, dispose } = createMockContext(
+      async (input) => {
+        readQueries.push({ toolName: input.toolName, args: input.arguments });
+        switch (input.toolName) {
+          case "codex.overview":
+            return jsonResult({
+              runtime: { available: true, version: "0.174.0", appServerSupported: true },
+              defaultHomeId: "default",
+              homes: [
+                {
+                  homeId: "default",
+                  label: "Primary",
+                  kind: "default",
+                  profiles: ["work"],
+                  defaultModel: "gpt-5.4",
+                  magpieDetected: false,
+                  authMode: "chatgpt",
+                },
+              ],
+            });
+          case "codex.account.status":
+            return jsonResult({
+              homeId: "default",
+              authMode: "chatgpt",
+              codexHeld: true,
+              holdReason: "Manual billing check required",
+              resetCredits: {
+                availableCount: 1,
+                credits: [{ id: "credit-cancel", resetType: "primary", status: "available" }],
+              },
+              localStats: { totalThreads: 1, totalTokens: 3200, activeThreads: 0 },
+              fetchedAt: "2026-12-21T10:00:00Z",
+            });
+          case "codex.models.list":
+            return jsonResult({
+              homeId: "default",
+              defaultModel: "gpt-5.4",
+              models: [{ id: "gpt-5.4", displayName: "GPT-5.4", efforts: ["medium", "high"] }],
+            });
+          case "codex.threads.list":
+            return jsonResult({
+              homeId: "default",
+              threads: [existingThread],
+              workspaces: ["/workspace/magpie"],
+            });
+          case "codex.thread.read":
+            return jsonResult({
+              homeId: "default",
+              thread: existingThread,
+              turns: [
+                {
+                  id: "turn-old",
+                  index: 0,
+                  status: "completed",
+                  items: [
+                    { id: "msg-u", type: "user_message", text: "Need decision" },
+                    { id: "fc-1", type: "file_change", path: "README.md", diff: "+docs" },
+                  ],
+                },
+              ],
+              totalTurns: 1,
+              hasMore: false,
+              pendingApprovals: [
+                {
+                  approvalId: "apr-input",
+                  threadId: "thr-existing",
+                  kind: "user_input",
+                  title: "Choose target",
+                  summary: "Pick deployment target",
+                  questions: [
+                    {
+                      id: "env",
+                      header: "Target",
+                      question: "Which environment?",
+                      options: [{ label: "staging" }, { label: "prod" }],
+                    },
+                  ],
+                  createdAt: "2026-12-21T10:01:00Z",
+                },
+              ],
+            });
+          case "codex.turn.poll":
+            return jsonResult({
+              homeId: "default",
+              threadId: String(input.arguments.threadId),
+              state: "idle",
+              cursor: 1,
+              events: [],
+              pendingApprovals: [],
+            });
+          default:
+            return jsonResult({});
+        }
+      },
+      async (input) => {
+        actionsCalled.push({ toolName: input.toolName, args: input.arguments });
+        if (input.toolName === "codex.quota.reset_consume") {
+          const cancelled = new Error("Cancelled by user");
+          cancelled.name = "ClientModuleConfirmationCancelled";
+          throw cancelled;
+        }
+        if (input.toolName === "codex.thread.start") {
+          return jsonResult({
+            homeId: "default",
+            threadId: "thr-started",
+            turnId: "turn-started",
+            cursor: 0,
+            state: "running",
+          });
+        }
+        if (input.toolName === "codex.thread.manage") {
+          return jsonResult({
+            homeId: "default",
+            threadId: String(input.arguments.threadId),
+            action: input.arguments.action,
+            title: input.arguments.name,
+          });
+        }
+        return jsonResult({ resolved: true, decision: "accept" });
+      },
+    );
+
+    render(<CodexWorkspaceView context={ctx} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Manual billing check required")).toBeTruthy();
+      expect(screen.getByText("Inspect gateway")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+    await waitFor(() => {
+      expect(
+        actionsCalled.some((entry) => entry.toolName === "codex.quota.reset_consume"),
+      ).toBe(true);
+    });
+    expect(screen.queryByText("Cancelled by user")).toBeNull();
+
+    fireEvent.click(screen.getByText("Inspect gateway"));
+    await waitFor(() => {
+      expect(screen.getByText("Which environment?")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "staging" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit answers" }));
+    await waitFor(() => {
+      expect(
+        actionsCalled.some(
+          (entry) =>
+            entry.toolName === "codex.approval.respond" &&
+            (entry.args.answers as Record<string, string>)?.env === "staging",
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    const renameInput = screen.getByPlaceholderText("New thread title");
+    fireEvent.change(renameInput, { target: { value: "Gateway audit" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(
+        actionsCalled.some(
+          (entry) =>
+            entry.toolName === "codex.thread.manage" &&
+            entry.args.action === "rename" &&
+            entry.args.name === "Gateway audit",
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "New Thread" }));
+    const cwdInput = screen.getByPlaceholderText(
+      "Optional absolute path (defaults to workspace)",
+    );
+    fireEvent.change(cwdInput, { target: { value: "/workspace/new-app" } });
+    const promptBox = screen.getByPlaceholderText(
+      "Ask Codex to inspect, edit, or run commands…",
+    );
+    fireEvent.change(promptBox, { target: { value: "Scaffold API" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => {
+      expect(
+        actionsCalled.some(
+          (entry) =>
+            entry.toolName === "codex.thread.start" &&
+            entry.args.cwd === "/workspace/new-app" &&
+            entry.args.prompt === "Scaffold API",
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Archived" }));
+    await waitFor(() => {
+      expect(
+        readQueries.some(
+          (entry) =>
+            entry.toolName === "codex.threads.list" &&
+            entry.args.archived === true,
+        ),
+      ).toBe(true);
+    });
+
+    dispose();
+  });
+});

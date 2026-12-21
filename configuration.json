@@ -1,0 +1,24 @@
+{
+  "schema": "liyanlabs.plugin-configuration/1",
+  "title": "Connect Local Codex",
+  "fields": [
+    {
+      "key": "codex_home",
+      "type": "text",
+      "label": "Codex Home Directory",
+      "placeholder": "~/.codex (auto-detected if empty)",
+      "required": false,
+      "minLength": 0,
+      "maxLength": 512
+    },
+    {
+      "key": "codex_binary",
+      "type": "text",
+      "label": "Codex CLI Binary",
+      "placeholder": "codex (auto-detected from PATH / Codex Desktop if empty)",
+      "required": false,
+      "minLength": 0,
+      "maxLength": 512
+    }
+  ]
+}

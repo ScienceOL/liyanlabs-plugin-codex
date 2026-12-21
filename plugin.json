@@ -1,0 +1,58 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "com.liyanlabs.codex",
+  "version": "3.0.0",
+  "description": "Codex workbench for local conversation history, interactive task execution, multi-profile/WSL switching, and ChatGPT subscription & usage tracking.",
+  "author": {
+    "name": "LiyanLabs"
+  },
+  "extensions": {
+    "com.liyanlabs": {
+      "schema": "https://liyanlabs.com/schemas/plugin-extension/2.0.0",
+      "displayName": "Codex",
+      "icon": "assets/icon.png",
+      "localProviders": [
+        {
+          "id": "codex",
+          "provider": "codex",
+          "protocol": "plugin-provider/1",
+          "transport": "stdio",
+          "entrypoint": {
+            "path": "bin/liyanlabs-plugin-codex",
+            "args": [],
+            "workingDirectory": "."
+          },
+          "connectionModes": ["device_local"],
+          "toolCatalog": "tools.json",
+          "configuration": "configuration.json"
+        }
+      ],
+      "clientModules": [
+        {
+          "id": "codex",
+          "platform": "web",
+          "entry": "client/dist/web.js",
+          "files": ["client/dist/web.js"],
+          "inject": ["react", "react/jsx-runtime", "@liyanlabs/plugin-ui"]
+        },
+        {
+          "id": "codex",
+          "platform": "native",
+          "entry": "client/dist/native.js",
+          "files": ["client/dist/native.js"],
+          "inject": ["react", "react/jsx-runtime", "react-native", "@liyanlabs/plugin-ui"]
+        }
+      ],
+      "skills": [
+        {
+          "path": "skills/codex-setup/SKILL.md",
+          "purpose": "setup"
+        },
+        {
+          "path": "skills/codex-usage/SKILL.md",
+          "purpose": "usage"
+        }
+      ]
+    }
+  }
+}
