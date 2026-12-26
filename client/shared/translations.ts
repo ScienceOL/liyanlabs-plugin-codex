@@ -9,8 +9,6 @@ import type {
 const en = {
   title: "Codex",
   subtitle: "Local Codex CLI workspace, threads, approvals, and usage",
-  connection: "Device",
-  chooseConnection: "Select device",
   home: "Codex Home",
   chooseHome: "Select home",
   newThread: "New Thread",
@@ -19,14 +17,27 @@ const en = {
   refreshing: "Refreshing",
   refreshed: "Updated",
   retry: "Retry",
-  noConnections:
-    "Connect an online Desktop with the Codex plugin enabled to manage local threads.",
   unavailable:
     "Selected device is offline or unavailable. Bring it online and refresh.",
-  connectionsFailed: "Could not load device connections.",
+  overviewFailed: "Could not reach the local Codex runtime on this device.",
   runtimeMissing: "Codex CLI is not available on this device.",
   runtimeNoAppServer:
     "Installed Codex CLI does not support app-server streaming.",
+  settingsTitle: "Local Codex Runtime",
+  settingsSubtitle:
+    "Connects directly to the selected online device's local Codex CLI and $CODEX_HOME profiles — no separate service connection required.",
+  settingsRuntimeSection: "Codex CLI Status",
+  settingsRuntimeReady: "Available",
+  settingsRuntimeUnavailable: "Not found",
+  settingsAppServerReady: "app-server ready",
+  settingsAppServerMissing: "app-server unavailable",
+  settingsHomesSection: "Discovered Codex Homes",
+  settingsHomesEmpty:
+    "No local Codex homes found yet. Run `codex login` or open the Codex tab on this device.",
+  settingsDefaultBadge: "Default",
+  settingsChecking: "Checking local Codex runtime…",
+  settingsInstallHint:
+    "Install Codex CLI (`npm i -g @openai/codex`) or Codex Desktop on the selected device, then click Refresh.",
   tabsThreads: "Threads",
   tabsChat: "Chat",
   tabsUsage: "Usage",
@@ -155,8 +166,6 @@ const en = {
 const zh: typeof en = {
   title: "Codex",
   subtitle: "本地 Codex CLI 工作台：会话线程、审批交互与用量配额",
-  connection: "设备",
-  chooseConnection: "选择设备",
   home: "Codex 目录",
   chooseHome: "选择配置目录",
   newThread: "新建线程",
@@ -165,11 +174,25 @@ const zh: typeof en = {
   refreshing: "刷新中",
   refreshed: "已刷新",
   retry: "重试",
-  noConnections: "请在已启用 Codex 插件的在线桌面端建立设备连接。",
   unavailable: "所选设备离线或不可用，请待设备上线后刷新。",
-  connectionsFailed: "无法加载设备连接列表。",
+  overviewFailed: "无法连接当前设备上的本地 Codex 运行时。",
   runtimeMissing: "当前设备未检测到可用的 Codex CLI。",
   runtimeNoAppServer: "当前 Codex CLI 版本不支持 app-server 流式协议。",
+  settingsTitle: "本地 Codex 运行时",
+  settingsSubtitle:
+    "直接连接所选在线设备的本地 Codex CLI 与 $CODEX_HOME 目录，无需额外配置服务商连接。",
+  settingsRuntimeSection: "Codex CLI 状态",
+  settingsRuntimeReady: "可用",
+  settingsRuntimeUnavailable: "未检测到",
+  settingsAppServerReady: "支持 app-server",
+  settingsAppServerMissing: "不支持 app-server",
+  settingsHomesSection: "已发现的 Codex 目录",
+  settingsHomesEmpty:
+    "暂未发现本地 Codex 配置目录。请在该设备上运行 `codex login` 或打开 Codex 标签页。",
+  settingsDefaultBadge: "默认",
+  settingsChecking: "正在检测本地 Codex 运行时…",
+  settingsInstallHint:
+    "请在所选设备上安装 Codex CLI（`npm i -g @openai/codex`）或 Codex Desktop，然后点击刷新。",
   tabsThreads: "线程",
   tabsChat: "对话",
   tabsUsage: "用量",
@@ -297,8 +320,6 @@ const zh: typeof en = {
 const ja: typeof en = {
   title: "Codex",
   subtitle: "ローカル Codex CLI のスレッド・承認・利用枠ワークスペース",
-  connection: "デバイス",
-  chooseConnection: "デバイスを選択",
   home: "Codex ホーム",
   chooseHome: "ホームを選択",
   newThread: "新規スレッド",
@@ -307,14 +328,27 @@ const ja: typeof en = {
   refreshing: "更新中",
   refreshed: "更新完了",
   retry: "再試行",
-  noConnections:
-    "Codex プラグインが有効なオンラインのデスクトップを接続してください。",
   unavailable:
     "選択されたデバイスはオフラインです。オンラインにして更新してください。",
-  connectionsFailed: "デバイス接続を読み込めませんでした。",
+  overviewFailed: "このデバイス上のローカル Codex ランタイムに接続できません。",
   runtimeMissing: "このデバイスで Codex CLI を利用できません。",
   runtimeNoAppServer:
     "現在の Codex CLI は app-server ストリーミングに対応していません。",
+  settingsTitle: "ローカル Codex ランタイム",
+  settingsSubtitle:
+    "選択されたオンラインデバイスのローカル Codex CLI と $CODEX_HOME に直接接続します（個別のサービス接続は不要です）。",
+  settingsRuntimeSection: "Codex CLI ステータス",
+  settingsRuntimeReady: "利用可能",
+  settingsRuntimeUnavailable: "未検出",
+  settingsAppServerReady: "app-server 対応",
+  settingsAppServerMissing: "app-server 非対応",
+  settingsHomesSection: "検出された Codex ホーム",
+  settingsHomesEmpty:
+    "ローカルの Codex ホームが見つかりません。デバイスで `codex login` を実行するか Codex タブを開いてください。",
+  settingsDefaultBadge: "既定",
+  settingsChecking: "ローカル Codex ランタイムを確認中…",
+  settingsInstallHint:
+    "選択デバイスに Codex CLI（`npm i -g @openai/codex`）または Codex Desktop をインストールし、更新をクリックしてください。",
   tabsThreads: "スレッド",
   tabsChat: "チャット",
   tabsUsage: "利用状況",

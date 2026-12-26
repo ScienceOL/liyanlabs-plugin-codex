@@ -11,17 +11,14 @@ import (
 )
 
 func main() {
-	cfg, err := provider.ReadBootstrap()
-	if err != nil {
+	if _, err := provider.ReadBootstrap(); err != nil {
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	svc := service.New(service.Options{
-		ConfiguredHome:   cfg.Configuration["codex_home"],
-		ConfiguredBinary: cfg.Configuration["codex_binary"],
-		IncludeWSL:       true,
+		IncludeWSL: true,
 	})
 	srv := provider.NewServer(svc)
 	defer srv.Close()

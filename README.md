@@ -4,7 +4,7 @@ Standalone official native plugin repository for integrating a user's local Code
 
 ## Repository Layout
 
-- `plugin.json`, `tools.json`, `configuration.json` — plugin manifest, 18-tool catalog, and optional zero-config settings.
+- `plugin.json`, `tools.json` — plugin manifest (`connectionModes: ["none"]`, `lifecycle: persistent`, `hasSettingsPage: true`) and 18-tool catalog.
 - `cmd/liyanlabs-plugin-codex/`, `internal/` — pure-Go `plugin-provider/1` stdio provider binary.
 - `client/shared/` — standalone host types, strict tool decoders, incremental turn reducer, demand-owned resource streams, and workspace hooks.
 - `client/web/` — Web/Desktop split-pane Codex Workbench (`client/dist/web.js`).
@@ -50,10 +50,9 @@ When `liyan` is installed, `build.mjs` automatically validates and packs each st
 There are **two separate version layers** when using this plugin:
 
 1. **Local `codex` CLI runtime version** (for example `0.174.0` → `0.175.0`): This plugin does **not** bundle `codex`. On the selected online Desktop/Runner, it resolves your device's `codex` executable in this order:
-   1. `codex_binary` in plugin settings (if configured)
-   2. `codex` on `PATH` (`codex.exe` / `codex.cmd` / `codex.bat` / `codex` on Windows)
-   3. Bundled Codex Desktop app paths (macOS `/Applications/Codex.app/...`, Windows `OpenAI.Codex_*` / `%LOCALAPPDATA%\Programs\Codex` / `%APPDATA%\npm\codex.cmd`, Linux `/opt/Codex/...`)
-2. **Plugin package version** (for example `3.0.0` → `3.1.0`): The standalone Go `plugin-provider/1` binary and Web/Mobile client modules declared in `plugin.json` and `package.json`. You only need a new plugin release when adapting to `codex app-server` protocol changes, `$CODEX_HOME` schema changes, new tools, bug fixes, or workbench UI improvements.
+   1. `codex` on `PATH` (`codex.exe` / `codex.cmd` / `codex.bat` / `codex` on Windows)
+   2. Bundled Codex Desktop app paths (macOS `/Applications/Codex.app/...`, Windows `OpenAI.Codex_*` / `%LOCALAPPDATA%\Programs\Codex` / `%APPDATA%\npm\codex.cmd`, Linux `/opt/Codex/...`)
+2. **Plugin package version** (for example `3.0.1` → `3.1.0`): The standalone Go `plugin-provider/1` binary and Web/Mobile client modules declared in `plugin.json` and `package.json`. You only need a new plugin release when adapting to `codex app-server` protocol changes, `$CODEX_HOME` schema changes, new tools, bug fixes, or workbench UI improvements.
 
 ### For Plugin Users
 
@@ -75,16 +74,15 @@ No plugin reinstall is required when upgrading your local `codex` CLI:
    codex --version
    codex app-server --help
    ```
-   If you previously pinned an explicit path in plugin settings (`codex_binary`), update that path or clear it to resume automatic discovery.
 3. Open the **Codex** tab in LiyanLabs and click **Refresh**. The runtime version probe caches for up to **45 seconds**, after which the header shows the new version (for example `v0.175.0`).
 4. **Switch active `app-server` sessions immediately (optional)**: The plugin reuses spawned `codex app-server --listen stdio://` child processes per `$CODEX_HOME` with a **10-minute idle TTL**. To make new turns immediately spawn the upgraded `codex` binary without waiting 10 minutes, toggle **Plugins → Codex → Disable → Enable** (or restart LiyanLabs Desktop).
 
-#### Example 2: Updating the plugin package from the LiyanLabs Catalog (`v3.0.0` → `v3.1.0`)
+#### Example 2: Updating the plugin package from the LiyanLabs Catalog (`v3.0.1` → `v3.1.0`)
 
 1. Ensure the bound Desktop/Runner device is online.
 2. Open **Plugins → Codex** in LiyanLabs (Web, Desktop, or Mobile).
-3. When a newer `latest` release matching your device platform is available, an update banner appears at the top (`v3.0.0 → v3.1.0`). Click **Update to v3.1.0**.
-4. LiyanLabs verifies the new package signature and digest on the selected Runner, retires the previous provider process, and installs `v3.1.0`. Your local Codex conversations remain untouched in `$CODEX_HOME`. If the new release modifies permissions or `configuration.json`, complete the prompted permission review or configuration save in plugin settings.
+3. When a newer `latest` release matching your device platform is available, an update banner appears at the top (`v3.0.1 → v3.1.0`). Click **Update to v3.1.0**.
+4. LiyanLabs verifies the new package signature and digest on the selected Runner, retires the previous provider process, and installs `v3.1.0`. Your local Codex conversations remain untouched in `$CODEX_HOME`. If the new release modifies permissions, complete the prompted permission review in plugin settings.
 5. To try a pre-release (`next`) or switch back to an earlier release, expand **Version history → Show all versions**, pick the target version, and install it.
 
 #### Example 3: Updating from a local `.tar.gz` build (Desktop only)
@@ -111,14 +109,14 @@ If a developer shares a custom build archive (for example `dist/packages/darwin-
    ```
 3. Open a pull request against `ScienceOL/liyanlabs-plugin-codex`. Maintainers bump the version and publish the signed official release.
 
-#### Option B: Maintaining & publishing your own custom/forked version (`com.acme.codex`, `3.0.0` → `3.1.0`)
+#### Option B: Maintaining & publishing your own custom/forked version (`com.acme.codex`, `3.0.1` → `3.1.0`)
 
 Because `com.liyanlabs.*`, `liyanlabs.*`, and `opensdl.*` are reserved first-party namespaces, external forks published through self-service publishing must use your own `<namespace>.<slug>` plugin key (for example `com.acme.codex`).
 
 1. **Update identity & bump version**:
    - Set `"name": "com.acme.codex"` and `"version": "3.1.0"` in `plugin.json` (and update `"version": "3.1.0"` in `package.json`).
    - Use SemVer without build metadata (pre-releases like `3.1.0-beta.1` publish to the `next` channel). Published `(plugin_key, version)` pairs are immutable and cannot be overwritten.
-   - If you add or modify tools or settings, keep `tools.json`, `configuration.json`, and the Go provider's runtime `tools/list` output strictly aligned.
+   - If you add or modify tools, keep `tools.json` and the Go provider's runtime `tools/list` output strictly aligned.
 2. **Verify, build, and pack**:
    ```bash
    npm run typecheck

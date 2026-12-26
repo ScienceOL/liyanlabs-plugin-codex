@@ -128,7 +128,7 @@ async function stageTarget(target, outputDir, manifestTemplate) {
     "utf8",
   );
 
-  for (const staticFile of ["tools.json", "configuration.json"]) {
+  for (const staticFile of ["tools.json"]) {
     const source = path.join(repoRoot, staticFile);
     if (await pathExists(source)) {
       await cp(source, path.join(stageDir, staticFile));

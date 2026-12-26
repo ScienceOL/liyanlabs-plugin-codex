@@ -147,6 +147,7 @@ export function verifyPlatformBundle(platform, bundlePath) {
   }
 
   const registrations = [];
+  const settingsPages = [];
   const resources = [];
   const cleanups = [];
   const controller = new AbortController();
@@ -157,6 +158,12 @@ export function verifyPlatformBundle(platform, bundlePath) {
       register(definition, Body) {
         registrations.push({ definition, Body });
         return () => {};
+      },
+    },
+    settings: {
+      register(Body) {
+        settingsPages.push(Body);
+        return async () => {};
       },
     },
     resources: {
@@ -181,7 +188,6 @@ export function verifyPlatformBundle(platform, bundlePath) {
         if (typeof cleanup === "function") await cleanup();
       };
     },
-    connections: { list: async () => [] },
     tools: {
       call: async () => ({ content: [], isError: false }),
       callAction: async () => ({ content: [], isError: false }),
@@ -199,6 +205,10 @@ export function verifyPlatformBundle(platform, bundlePath) {
   }
 
   exportsValue.apply(ctx, {});
+
+  if (settingsPages.length !== 1 || typeof settingsPages[0] !== "function") {
+    throw new Error(`${platform} apply() must register a settings page component`);
+  }
 
   const tab = registrations[0];
   if (!tab) {

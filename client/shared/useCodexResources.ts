@@ -14,7 +14,6 @@ import {
   type CodexThreadSummary,
 } from "./contract";
 import type {
-  ClientModuleConnection,
   ClientModuleToolCall,
   ClientModuleToolResult,
   CodexClientContext,
@@ -112,45 +111,8 @@ export function useStickyResource<Value>(
   return snapshot;
 }
 
-export function useConnections(ctx: CodexClientContext) {
-  const [value, setValue] = useState<ClientModuleConnection[]>([]);
-  const [state, setState] = useState<"loading" | "live" | "failed">("loading");
-  const [revision, setRevision] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const unlink = linkAbortSignal(ctx.signal, controller);
-    setState("loading");
-    ctx.connections
-      .list(capabilityKey, { signal: controller.signal })
-      .then((result) => {
-        if (!controller.signal.aborted) {
-          setValue(result);
-          setState("live");
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setValue([]);
-          setState("failed");
-        }
-      });
-    return () => {
-      controller.abort();
-      unlink();
-    };
-  }, [ctx, revision]);
-
-  return {
-    value,
-    state,
-    refresh: useCallback(() => setRevision((current) => current + 1), []),
-  };
-}
-
 export function useModelsList(
   ctx: CodexClientContext,
-  connectionId: string,
   available: boolean,
   homeId: string,
   refreshTick: number,
@@ -159,7 +121,7 @@ export function useModelsList(
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!available || !connectionId) {
+    if (!available) {
       setData(null);
       setLoading(false);
       return;
@@ -173,7 +135,6 @@ export function useModelsList(
       .call(
         {
           capabilityKey,
-          connectionId,
           toolName: "codex.models.list",
           arguments: args,
         },
@@ -194,7 +155,7 @@ export function useModelsList(
       controller.abort();
       unlink();
     };
-  }, [ctx, connectionId, available, homeId, refreshTick]);
+  }, [ctx, available, homeId, refreshTick]);
 
   return { data, loading };
 }
@@ -207,7 +168,6 @@ export interface ThreadsQueryState {
 
 export function useThreadsList(
   ctx: CodexClientContext,
-  connectionId: string,
   available: boolean,
   homeId: string,
   query: ThreadsQueryState,
@@ -238,7 +198,7 @@ export function useThreadsList(
   );
 
   useEffect(() => {
-    if (!available || !connectionId) {
+    if (!available) {
       setThreads([]);
       setWorkspaces([]);
       setNextCursor(undefined);
@@ -255,7 +215,6 @@ export function useThreadsList(
       .call(
         {
           capabilityKey,
-          connectionId,
           toolName: "codex.threads.list",
           arguments: buildArgs(),
         },
@@ -280,11 +239,11 @@ export function useThreadsList(
       controller.abort();
       unlink();
     };
-  }, [ctx, connectionId, available, buildArgs, refreshTick]);
+  }, [ctx, available, buildArgs, refreshTick]);
 
   const loadMore = useCallback(async () => {
     const cursor = cursorRef.current;
-    if (!available || !connectionId || !cursor || loadingMore) return;
+    if (!available || !cursor || loadingMore) return;
     const controller = new AbortController();
     const unlink = linkAbortSignal(ctx.signal, controller);
     setLoadingMore(true);
@@ -292,7 +251,6 @@ export function useThreadsList(
       const reply = await ctx.tools.call(
         {
           capabilityKey,
-          connectionId,
           toolName: "codex.threads.list",
           arguments: buildArgs(cursor),
         },
@@ -317,7 +275,7 @@ export function useThreadsList(
       setLoadingMore(false);
       unlink();
     }
-  }, [available, buildArgs, connectionId, ctx, loadingMore]);
+  }, [available, buildArgs, ctx, loadingMore]);
 
   return {
     threads,

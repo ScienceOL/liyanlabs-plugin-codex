@@ -55,7 +55,7 @@ export interface PluginResources {
 
 export interface ClientModuleToolCall {
   capabilityKey: string;
-  connectionId: string;
+  connectionId?: string;
   toolName: string;
   arguments: Record<string, unknown>;
 }
@@ -89,7 +89,7 @@ export interface ClientModuleAccessContext extends ClientModuleAccessSnapshot {
   getSnapshot(): ClientModuleAccessSnapshot;
 }
 
-export interface ClientModuleContext<Body> {
+export interface ClientModuleContext<Body, SettingsBody = Body> {
   readonly signal: AbortSignal;
   readonly effect: (
     factory: () => void | (() => void | Promise<void>),
@@ -97,8 +97,11 @@ export interface ClientModuleContext<Body> {
   readonly sidebarRightTabs: {
     register(definition: CapsuleExtensionDefinition, Body: Body): () => void;
   };
+  readonly settings?: {
+    register(Body: SettingsBody): () => Promise<void>;
+  };
   readonly resources: PluginResources;
-  readonly connections: {
+  readonly connections?: {
     list(
       capabilityKey: string,
       options?: { signal?: AbortSignal },
@@ -120,8 +123,8 @@ export interface ClientModuleContext<Body> {
 }
 
 export type CodexClientContext = Pick<
-  ClientModuleContext<never>,
-  "connections" | "resources" | "tools" | "effect" | "signal"
+  ClientModuleContext<never, never>,
+  "resources" | "tools" | "effect" | "signal"
 >;
 
 export function isConfirmationCancelled(error: unknown): boolean {

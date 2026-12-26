@@ -75,6 +75,15 @@ export const styles = `
 .codex-plugin-device-box{border:1px solid var(--cx-busy-bd);background:var(--cx-busy-bg);border-radius:8px;padding:10px;display:grid;gap:6px}
 .codex-plugin-device-code{font-size:18px;font-weight:700;letter-spacing:0.12em}
 .codex-plugin-empty{margin:auto;max-width:420px;text-align:center;display:grid;gap:8px;padding:24px;border:1px dashed var(--cx-border);border-radius:10px;background:var(--cx-surface)}
+.codex-plugin-settings{height:auto;padding:16px;gap:12px;background:transparent}
+.codex-plugin-settings-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px}
+.codex-plugin-settings-title{display:grid;gap:4px;min-width:0;flex:1}
+.codex-plugin-settings-title h3{font-size:14px;font-weight:600}
+.codex-plugin-settings-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.codex-plugin-settings-homes{display:grid;gap:8px}
+.codex-plugin-settings-home{border:1px solid var(--cx-border);border-radius:8px;padding:8px 10px;display:grid;gap:4px;background:var(--cx-surface)}
+.codex-plugin-settings-home-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.codex-plugin-settings-home-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px}
 .codex-plugin-mobile-nav{display:none;gap:6px;padding:8px 12px;border-bottom:1px solid var(--cx-border);background:var(--cx-surface)}
 @container(max-width:759px){
   .codex-plugin-mobile-nav{display:flex}

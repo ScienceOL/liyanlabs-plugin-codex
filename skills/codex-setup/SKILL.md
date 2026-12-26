@@ -16,13 +16,11 @@ online Desktop or Runner communicates directly with the local Codex CLI
 2. If status returns `questions`, pass the exact array unchanged to
    `ask_user_question` as the only tool call, then apply the answers with
    `action: "configure"` and the current revision.
-3. If a connection is required, call `plugin_setup` with `action: "connect"`
-   and the current revision. Both `codex_home` and `codex_binary` are optional:
-   leave them empty for automatic discovery of `$CODEX_HOME` (plus sibling
-   profile directories and running WSL distros) and the local `codex` binary.
-4. Query `action: "wait_connection"` with the returned `connection.action_id`
-   until the device profile is saved, then run `action: "reconcile"`.
-5. Verify readiness with `codex.overview` and `codex.account.status`. If the
+3. Codex uses `connectionModes: ["none"]` and requires no separate provider
+   connection. Once enabled with permissions approved on the selected online
+   device, it automatically discovers `$CODEX_HOME` (plus sibling profile
+   directories and running WSL distros) and the local `codex` binary.
+4. Verify readiness with `codex.overview` and `codex.account.status`. If the
    selected home is signed out, guide the user to sign in using the Codex tab
    (`codex.auth.login_start` with `browser_pkce` on desktop or `device_code`
    from mobile/remote devices) or `codex login` on that same device.

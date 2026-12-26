@@ -4,6 +4,7 @@ package discovery
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 
@@ -53,6 +54,7 @@ func hydratePlatformEnvironment(snapshot *EnvSnapshot) {
 		os.Getenv("TMP"),
 		expandWindowsEnv(userEnv["TEMP"], snapshot.HomeDir, userEnv, systemEnv),
 		expandWindowsEnv(userEnv["TMP"], snapshot.HomeDir, userEnv, systemEnv),
+		fallbackLocalTempDir(snapshot.LocalAppData),
 		os.TempDir(),
 	)
 
@@ -79,11 +81,48 @@ func hydratePlatformEnvironment(snapshot *EnvSnapshot) {
 		strings.Join(extraDirs, string(os.PathListSeparator)),
 	)
 
-	for _, passKey := range []string{"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA"} {
+	for _, passKey := range []string{"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA", "USERNAME", "HOMEDRIVE", "HOMEPATH"} {
 		if val := lookup(passKey); val != "" {
 			snapshot.Extra[passKey] = expandWindowsEnv(val, snapshot.HomeDir, userEnv, systemEnv)
 		}
 	}
+	systemRoot := firstNonEmpty(snapshot.Extra["SYSTEMROOT"], os.Getenv("SystemRoot"))
+	if snapshot.Extra["SYSTEMDRIVE"] == "" {
+		if vol := filepath.VolumeName(systemRoot); vol != "" {
+			snapshot.Extra["SYSTEMDRIVE"] = vol
+		}
+	}
+	if snapshot.Extra["USERNAME"] == "" {
+		if currentUser, err := user.Current(); err == nil {
+			name := strings.TrimSpace(currentUser.Username)
+			if slashIdx := strings.LastIndexAny(name, `\/`); slashIdx >= 0 {
+				name = name[slashIdx+1:]
+			}
+			if name != "" {
+				snapshot.Extra["USERNAME"] = name
+			}
+		}
+	}
+	if snapshot.HomeDir != "" {
+		if vol := filepath.VolumeName(snapshot.HomeDir); vol != "" {
+			if snapshot.Extra["HOMEDRIVE"] == "" {
+				snapshot.Extra["HOMEDRIVE"] = vol
+			}
+			if snapshot.Extra["HOMEPATH"] == "" {
+				homePath := strings.TrimPrefix(snapshot.HomeDir, vol)
+				if homePath != "" {
+					snapshot.Extra["HOMEPATH"] = homePath
+				}
+			}
+		}
+	}
+}
+
+func fallbackLocalTempDir(localAppData string) string {
+	if localAppData == "" {
+		return ""
+	}
+	return filepath.Join(localAppData, "Temp")
 }
 
 func readWindowsSystemProxy() (httpProxy string, httpsProxy string, allProxy string, noProxy string) {

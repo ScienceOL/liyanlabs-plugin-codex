@@ -28,7 +28,7 @@ func ProbeBinary(ctx context.Context, configuredBinary string, env EnvSnapshot) 
 		return RuntimeProbe{
 			Available:          false,
 			AppServerSupported: false,
-			Error:              "Codex CLI not found on this device. Install Codex CLI or set codex_binary in plugin settings.",
+			Error:              "Codex CLI not found on this device. Install Codex CLI (or Codex Desktop) and ensure codex is available on PATH.",
 		}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)

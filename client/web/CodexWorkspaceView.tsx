@@ -52,7 +52,7 @@ export function CodexWorkspaceView({
   const primaryWindow = model.accountStatus?.rateLimits?.primary;
   const secondaryWindow = model.accountStatus?.rateLimits?.secondary;
   const refreshState =
-    model.connections.state === "failed"
+    model.overview.status === "failed"
       ? "error"
       : model.isRefreshing
         ? "loading"
@@ -85,27 +85,6 @@ export function CodexWorkspaceView({
         </div>
 
         <div className="codex-plugin-controls">
-          {model.connections.value.length > 0 ? (
-            <Select
-              value={model.connectionId}
-              onValueChange={model.selectConnection}
-            >
-              <SelectTrigger size="sm" aria-label={copy.connection}>
-                <SelectValue placeholder={copy.chooseConnection} />
-              </SelectTrigger>
-              <SelectContent>
-                {model.connections.value.map((connection) => (
-                  <SelectItem key={connection.id} value={connection.id}>
-                    {connection.label}
-                    {connection.state === "active"
-                      ? ""
-                      : ` · ${connection.state}`}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : null}
-
           {model.homes.length > 0 ? (
             <Select
               value={model.activeHomeId}
@@ -190,20 +169,9 @@ export function CodexWorkspaceView({
         </div>
       </header>
 
-      {model.connections.state === "failed" ? (
+      {model.overviewError ? (
         <div className="codex-plugin-banner" data-tone="error" role="alert">
-          {copy.connectionsFailed}
-        </div>
-      ) : null}
-      {model.connections.state === "live" &&
-      model.connections.value.length === 0 ? (
-        <div className="codex-plugin-banner" data-tone="warn">
-          {copy.noConnections}
-        </div>
-      ) : null}
-      {model.connectionId && !model.available ? (
-        <div className="codex-plugin-banner" data-tone="error" role="alert">
-          {copy.unavailable}
+          {model.overviewError || copy.overviewFailed}
         </div>
       ) : null}
       {runtime && !runtime.available ? (

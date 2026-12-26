@@ -2,18 +2,14 @@ package provider
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
-	"unicode/utf8"
-
-	codexplugin "github.com/scienceol/liyanlabs-plugin-codex"
 )
 
 var ErrUnavailable = errors.New("Codex provider unavailable")
@@ -41,13 +37,14 @@ type Config struct {
 	ConfigurationVersion      uint64            `json:"configurationVersion"`
 	Configuration             map[string]string `json:"configuration"`
 	LocalDataDirectory        string            `json:"localDataDirectory"`
+	DeploymentChannel         string            `json:"deploymentChannel,omitempty"`
 }
 
 func ReadBootstrap() (Config, error) {
 	locator := os.Getenv("LIYANLABS_PROVIDER_BOOTSTRAP_FD")
 	_ = os.Unsetenv("LIYANLABS_PROVIDER_BOOTSTRAP_FD")
 	fdNum, err := strconv.ParseUint(strings.TrimSpace(locator), 10, 64)
-	if err != nil || fdNum < 3 {
+	if err != nil || !isValidBootstrapLocator(fdNum) {
 		return Config{}, ErrUnavailable
 	}
 	pipe := os.NewFile(uintptr(fdNum), "plugin-bootstrap")
@@ -77,39 +74,41 @@ func DecodeBootstrap(raw []byte) (Config, error) {
 		cfg.Binding.InstallationID == "" ||
 		cfg.Binding.CapabilityKey != providerKey ||
 		!isValidSHA256Hex(cfg.Binding.ReleaseDigest) ||
-		cfg.ConfigurationSchemaDigest != ConfigurationDigest() ||
-		cfg.ConfigurationVersion == 0 ||
-		cfg.Configuration == nil ||
-		!validateConfigurationMap(cfg.Configuration) ||
-		!filepath.IsAbs(cfg.LocalDataDirectory) ||
-		filepath.Clean(cfg.LocalDataDirectory) != cfg.LocalDataDirectory {
+		cfg.ConfigurationSchemaDigest != "" ||
+		cfg.ConfigurationVersion != 0 ||
+		len(cfg.Configuration) != 0 ||
+		!isValidDeploymentChannel(cfg.DeploymentChannel) ||
+		!isValidLocalDataDirectory(cfg.LocalDataDirectory) {
 		return Config{}, ErrUnavailable
 	}
+	cfg.LocalDataDirectory = filepath.Clean(cfg.LocalDataDirectory)
 	return cfg, nil
 }
 
-func ConfigurationDigest() string {
-	var document any
-	if json.Unmarshal(codexplugin.Configuration(), &document) != nil {
-		return ""
+func isValidBootstrapLocator(fdNum uint64) bool {
+	if runtime.GOOS == "windows" {
+		return fdNum != 0
 	}
-	canonicalBytes, err := json.Marshal(document)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(canonicalBytes)
-	return hex.EncodeToString(sum[:])
+	return fdNum >= 3
 }
 
-func validateConfigurationMap(values map[string]string) bool {
-	for key, val := range values {
-		if key != "codex_home" && key != "codex_binary" {
-			return false
-		}
-		if utf8.RuneCountInString(val) > 512 {
-			return false
-		}
-		if strings.ContainsAny(val, "\x00\r\n") {
+func isValidDeploymentChannel(channel string) bool {
+	switch channel {
+	case "", "dev", "beta", "rc", "stable":
+		return true
+	default:
+		return false
+	}
+}
+
+func isValidLocalDataDirectory(dir string) bool {
+	if dir == "" || strings.ContainsAny(dir, "\x00\r\n") || !filepath.IsAbs(dir) {
+		return false
+	}
+	for _, part := range strings.FieldsFunc(dir, func(ch rune) bool {
+		return ch == '/' || ch == '\\'
+	}) {
+		if part == ".." {
 			return false
 		}
 	}

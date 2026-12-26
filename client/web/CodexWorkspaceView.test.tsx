@@ -16,6 +16,7 @@ import type {
   ResourceSnapshot,
 } from "../shared/hostTypes";
 import { registerCodexResources } from "../shared/resources";
+import { CodexSettingsView } from "./CodexSettingsView";
 import { CodexWorkspaceView } from "./CodexWorkspaceView";
 
 function jsonResult(json: Record<string, unknown>): ClientModuleToolResult {
@@ -78,9 +79,6 @@ function createMockContext(
         if (typeof cleanupFn === "function") await cleanupFn();
       };
     },
-    connections: {
-      list: async () => [{ id: "conn-1", label: "Workstation", state: "active" }],
-    },
     resources: {
       register: (provider) => {
         providers.set(provider.protocol, provider);
@@ -110,8 +108,14 @@ function createMockContext(
       },
     },
     tools: {
-      call: onCall,
-      callAction: onAction,
+      call: async (input) => {
+        expect("connectionId" in input).toBe(false);
+        return onCall(input);
+      },
+      callAction: async (input) => {
+        expect("connectionId" in input).toBe(false);
+        return onAction(input);
+      },
     },
   };
 
@@ -600,6 +604,45 @@ describe("CodexWorkspaceView", () => {
             entry.args.archived === true,
         ),
       ).toBe(true);
+    });
+
+    dispose();
+  });
+
+  it("renders CodexSettingsView with runtime status and discovered homes without connectionId", async () => {
+    const { ctx, dispose } = createMockContext(
+      async (input) => {
+        expect(input.toolName).toBe("codex.overview");
+        return jsonResult({
+          runtime: { available: true, version: "0.175.0", appServerSupported: true },
+          defaultHomeId: "default",
+          homes: [
+            {
+              homeId: "default",
+              label: "Primary",
+              kind: "default",
+              profiles: [],
+              defaultModel: "gpt-5.4",
+              magpieDetected: true,
+              authMode: "chatgpt",
+              email: "dev@liyanlabs.com",
+              planType: "pro",
+            },
+          ],
+        });
+      },
+      async () => {
+        throw new Error("settings page must not call write actions");
+      },
+    );
+
+    render(<CodexSettingsView context={ctx} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("v0.175.0")).toBeTruthy();
+      expect(screen.getByText("app-server ready")).toBeTruthy();
+      expect(screen.getByText("Primary")).toBeTruthy();
+      expect(screen.getByText("dev@liyanlabs.com")).toBeTruthy();
     });
 
     dispose();

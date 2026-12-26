@@ -24,10 +24,9 @@ PLUGIN_SCHEMA_VERSION = "1.0.0"
 EXTENSION_SCHEMA_VERSION = "2.0.0"
 EXTENSION_SCHEMA_ID = "https://liyanlabs.com/schemas/plugin-extension/2.0.0"
 TOOLS_SCHEMA_ID = "liyanlabs.plugin-tools/1"
-CONFIGURATION_SCHEMA_ID = "liyanlabs.plugin-configuration/1"
 TARGETS = frozenset({("darwin", "arm64"), ("darwin", "x64"), ("linux", "x64"), ("windows", "x64")})
-METADATA_ROLES = frozenset({"author", "tool_catalog", "configuration", "icon"})
-SHARED_ROLES = frozenset({"tool_catalog", "configuration", "icon", "skill", "resource"})
+METADATA_ROLES = frozenset({"author", "tool_catalog", "icon"})
+SHARED_ROLES = frozenset({"tool_catalog", "icon", "skill", "resource"})
 MAX_BINARY_BYTES = 256 << 20
 MAX_MANIFEST_BYTES = 64 << 10
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -284,9 +283,10 @@ def validate_committed_author(author):
         and provider.get("provider") == "codex"
         and provider.get("protocol") == "plugin-provider/1"
         and provider.get("transport") == "stdio"
-        and provider.get("connectionModes") == ["device_local"]
+        and provider.get("connectionModes") == ["none"]
+        and provider.get("lifecycle") == {"mode": "persistent", "idleTimeoutSeconds": 900}
         and provider.get("toolCatalog") == "tools.json"
-        and provider.get("configuration") == "configuration.json",
+        and "configuration" not in provider,
         "invalid Codex localProvider declaration",
     )
     entrypoint = provider.get("entrypoint", {})
@@ -300,8 +300,10 @@ def validate_committed_author(author):
     require(bool(extension.get("icon")) and len(extension.get("skills", [])) >= 1, "plugin.json must declare icon and skills")
     modules = extension.get("clientModules", [])
     require(
-        len(modules) == 2 and {module.get("platform") for module in modules} == {"web", "native"},
-        "plugin.json must declare web and native clientModules",
+        len(modules) == 2
+        and {module.get("platform") for module in modules} == {"web", "native"}
+        and all(module.get("hasSettingsPage") is True for module in modules),
+        "plugin.json must declare web and native clientModules with hasSettingsPage=true",
     )
 
 
@@ -375,24 +377,6 @@ def load_tool_catalog(plugin_root, tool_catalog_path):
     return raw_bytes
 
 
-def load_configuration(plugin_root, configuration_path):
-    validate_relative_path(configuration_path)
-    full_path = Path(plugin_root) / configuration_path
-    require(full_path.is_file(), f"missing configuration document: {full_path}")
-    raw_bytes = full_path.read_bytes()
-    require(0 < len(raw_bytes) <= (2 << 20), f"configuration exceeds 2 MiB limit: {configuration_path}")
-    parsed = json.loads(raw_bytes)
-    require(
-        isinstance(parsed, dict)
-        and parsed.get("schema") == CONFIGURATION_SCHEMA_ID
-        and isinstance(parsed.get("title"), str)
-        and bool(parsed["title"].strip())
-        and isinstance(parsed.get("fields"), list),
-        f"invalid configuration schema or fields: {configuration_path}",
-    )
-    return raw_bytes
-
-
 def build_platform_files(client_root, platform, plugin_root=PLUGIN_ROOT):
     source_root = Path(plugin_root)
     author = rewrite_author_for_platform(load_committed_author(source_root), platform)
@@ -400,7 +384,6 @@ def build_platform_files(client_root, platform, plugin_root=PLUGIN_ROOT):
     icon_path = extension["icon"]
     provider = extension["localProviders"][0]
     tool_catalog_path = provider["toolCatalog"]
-    configuration_path = provider["configuration"]
     client_build_path = Path(client_root) / "client-build.json"
     require(client_build_path.is_file(), f"missing client build metadata: {client_build_path}")
     metadata = json.loads(client_build_path.read_bytes())
@@ -411,7 +394,7 @@ def build_platform_files(client_root, platform, plugin_root=PLUGIN_ROOT):
         "incomplete client platforms in client-build.json",
     )
     declarations = extension["clientModules"]
-    reserved_paths = {"plugin.json", "package-manifest.json", icon_path, tool_catalog_path, configuration_path}
+    reserved_paths = {"plugin.json", "package-manifest.json", icon_path, tool_catalog_path}
     files = {}
     for module in modules:
         declared = next(
@@ -446,7 +429,6 @@ def build_platform_files(client_root, platform, plugin_root=PLUGIN_ROOT):
             )
             files[resource_path] = (data, "resource")
     files[tool_catalog_path] = (load_tool_catalog(source_root, tool_catalog_path), "tool_catalog")
-    files[configuration_path] = (load_configuration(source_root, configuration_path), "configuration")
     icon_full_path = source_root / icon_path
     require(icon_full_path.is_file(), f"missing declared icon: {icon_full_path}")
     icon_bytes = icon_full_path.read_bytes()
@@ -694,12 +676,10 @@ def verify_plan(plan_path, base_url=None, plugin_root=PLUGIN_ROOT):
     expected_provider = expected_extension["localProviders"][0]
     provider_path = expected_provider["entrypoint"]["path"]
     tool_catalog_path = expected_provider["toolCatalog"]
-    configuration_path = expected_provider["configuration"]
     icon_path = expected_extension["icon"]
     owned = {
         "plugin.json": "author",
         tool_catalog_path: "tool_catalog",
-        configuration_path: "configuration",
         icon_path: "icon",
         provider_path: "program",
     }
@@ -729,10 +709,6 @@ def verify_plan(plan_path, base_url=None, plugin_root=PLUGIN_ROOT):
         "packaged author or file role ownership mismatch",
     )
     require(member_bytes[tool_catalog_path] == (source_root / tool_catalog_path).read_bytes(), "tools.json differs from committed source")
-    require(
-        member_bytes[configuration_path] == (source_root / configuration_path).read_bytes(),
-        "configuration.json differs from committed source",
-    )
     require(member_bytes[icon_path] == (source_root / icon_path).read_bytes(), "icon differs from committed source")
     for skill_relative, expected_skill_bytes in approved_skills.items():
         require(member_bytes[skill_relative] == expected_skill_bytes, f"skill resource differs from committed source: {skill_relative}")

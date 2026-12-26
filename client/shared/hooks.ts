@@ -18,7 +18,6 @@ import { useCodexConversation } from "./useCodexConversation";
 import {
   invokeCodexAction,
   linkAbortSignal,
-  useConnections,
   useModelsList,
   useStickyResource,
   useThreadsList,
@@ -50,9 +49,6 @@ export function useCodexWorkspace(
     [address],
   );
 
-  const connections = useConnections(ctx);
-  const [selectedConnectionId, setSelectedConnectionId] = useState("");
-  const [selectionEpoch, setSelectionEpoch] = useState(0);
   const [refreshTick, setRefreshTick] = useState(0);
   const [accountForceRefresh, setAccountForceRefresh] = useState(false);
   const [threadsRefreshTick, setThreadsRefreshTick] = useState(0);
@@ -86,19 +82,8 @@ export function useCodexWorkspace(
     }
   }, [parsedAddress]);
 
-  const selectedConnectionExists = connections.value.some(
-    (entry) => entry.id === selectedConnectionId,
-  );
-  const connectionId = selectedConnectionExists
-    ? selectedConnectionId
-    : (connections.value.find((entry) => entry.state === "active")?.id ??
-      connections.value[0]?.id ??
-      "");
-  const connection = connections.value.find(
-    (entry) => entry.id === connectionId,
-  );
-  const available = connection?.state === "active";
-  const scopeKey = available ? `${selectionEpoch}:${connectionId}` : "";
+  const available = true;
+  const scopeKey = "codex";
 
   useEffect(() => {
     const controller = new AbortController();
@@ -114,15 +99,20 @@ export function useCodexWorkspace(
       }
       unlink();
     };
-  }, [ctx, connectionId, available]);
+  }, [ctx]);
 
   const overview = useStickyResource<OverviewSnapshot>(
     ctx,
-    visible && available && connectionId
-      ? overviewResourceAddress(connectionId, refreshTick)
-      : null,
+    visible ? overviewResourceAddress(refreshTick) : null,
     scopeKey,
   );
+
+  const overviewError = useMemo(() => {
+    if (overview.status !== "failed" || !overview.failure) return null;
+    return overview.failure instanceof Error
+      ? overview.failure.message
+      : String(overview.failure);
+  }, [overview.failure, overview.status]);
 
   const homes = overview.value?.overview.homes ?? [];
   const activeHomeId = useMemo(() => {
@@ -139,13 +129,8 @@ export function useCodexWorkspace(
   const accountScopeKey = `${scopeKey}:${activeHomeId}`;
   const accountResource = useStickyResource<AccountSnapshot>(
     ctx,
-    visible && available && connectionId && activeHomeId
-      ? accountResourceAddress(
-          connectionId,
-          activeHomeId,
-          refreshTick,
-          accountForceRefresh,
-        )
+    visible && activeHomeId
+      ? accountResourceAddress(activeHomeId, refreshTick, accountForceRefresh)
       : null,
     accountScopeKey,
   );
@@ -159,7 +144,6 @@ export function useCodexWorkspace(
 
   const models = useModelsList(
     ctx,
-    connectionId,
     available,
     activeHomeId,
     refreshTick,
@@ -167,7 +151,6 @@ export function useCodexWorkspace(
 
   const threadsList = useThreadsList(
     ctx,
-    connectionId,
     available,
     activeHomeId,
     threadQuery,
@@ -192,7 +175,6 @@ export function useCodexWorkspace(
 
   const conversation = useCodexConversation({
     ctx,
-    connectionId,
     available,
     homeId: activeHomeId,
     selectedThreadId,
@@ -207,7 +189,7 @@ export function useCodexWorkspace(
     loginState?.state === "pending" ? loginState.loginId : null;
 
   useEffect(() => {
-    if (!visible || !available || !connectionId || !pendingLoginId) {
+    if (!visible || !available || !pendingLoginId) {
       return;
     }
     const controller = new AbortController();
@@ -220,7 +202,6 @@ export function useCodexWorkspace(
         const reply = await ctx.tools.call(
           {
             capabilityKey,
-            connectionId,
             toolName: "codex.auth.login_status",
             arguments: { loginId: pendingLoginId },
           },
@@ -250,13 +231,7 @@ export function useCodexWorkspace(
       if (timerId !== null) clearTimeout(timerId);
       unlink();
     };
-  }, [visible, available, connectionId, ctx, pendingLoginId]);
-
-  const selectConnection = useCallback((nextId: string) => {
-    setSelectedConnectionId(nextId);
-    setSelectedThreadId(null);
-    setSelectionEpoch((epoch) => epoch + 1);
-  }, []);
+  }, [visible, available, ctx, pendingLoginId]);
 
   const selectHome = useCallback(
     (nextHomeId: string) => {
@@ -287,9 +262,8 @@ export function useCodexWorkspace(
     setActionError(null);
     setLiveRateLimits(undefined);
     setAccountForceRefresh(true);
-    connections.refresh();
     setRefreshTick((tick) => tick + 1);
-  }, [connections]);
+  }, []);
 
   const manageThread = useCallback(
     async (
@@ -298,7 +272,7 @@ export function useCodexWorkspace(
       name?: string,
     ): Promise<boolean> => {
       const controller = actionControllerRef.current;
-      if (!available || !connectionId || !controller) return false;
+      if (!available || !controller) return false;
       setManagingThreadId(threadId);
       setActionError(null);
       const args: Record<string, unknown> = { threadId, action };
@@ -309,7 +283,6 @@ export function useCodexWorkspace(
           ctx,
           {
             capabilityKey,
-            connectionId,
             toolName: "codex.thread.manage",
             arguments: args,
           },
@@ -335,13 +308,13 @@ export function useCodexWorkspace(
         setManagingThreadId(null);
       }
     },
-    [activeHomeId, available, connectionId, ctx, selectThread, selectedThreadId],
+    [activeHomeId, available, ctx, selectThread, selectedThreadId],
   );
 
   const deleteThread = useCallback(
     async (threadId: string): Promise<boolean> => {
       const controller = actionControllerRef.current;
-      if (!available || !connectionId || !controller) return false;
+      if (!available || !controller) return false;
       setManagingThreadId(threadId);
       setActionError(null);
       const args: Record<string, unknown> = { threadId };
@@ -351,7 +324,6 @@ export function useCodexWorkspace(
           ctx,
           {
             capabilityKey,
-            connectionId,
             toolName: "codex.thread.delete",
             arguments: args,
           },
@@ -374,13 +346,13 @@ export function useCodexWorkspace(
         setManagingThreadId(null);
       }
     },
-    [activeHomeId, available, connectionId, ctx, selectThread, selectedThreadId],
+    [activeHomeId, available, ctx, selectThread, selectedThreadId],
   );
 
   const consumeResetCredit = useCallback(
     async (creditId: string): Promise<boolean> => {
       const controller = actionControllerRef.current;
-      if (!available || !connectionId || !controller || consumingCreditId) {
+      if (!available || !controller || consumingCreditId) {
         return false;
       }
       setConsumingCreditId(creditId);
@@ -392,7 +364,6 @@ export function useCodexWorkspace(
           ctx,
           {
             capabilityKey,
-            connectionId,
             toolName: "codex.quota.reset_consume",
             arguments: args,
           },
@@ -414,13 +385,13 @@ export function useCodexWorkspace(
         setConsumingCreditId(null);
       }
     },
-    [activeHomeId, available, connectionId, consumingCreditId, ctx],
+    [activeHomeId, available, consumingCreditId, ctx],
   );
 
   const startLogin = useCallback(
     async (mode: CodexLoginMode): Promise<boolean> => {
       const controller = actionControllerRef.current;
-      if (!available || !connectionId || !controller) return false;
+      if (!available || !controller) return false;
       setActionError(null);
       const args: Record<string, unknown> = { mode };
       if (activeHomeId) args.homeId = activeHomeId;
@@ -429,7 +400,6 @@ export function useCodexWorkspace(
           ctx,
           {
             capabilityKey,
-            connectionId,
             toolName: "codex.auth.login_start",
             arguments: args,
           },
@@ -447,12 +417,12 @@ export function useCodexWorkspace(
         return false;
       }
     },
-    [activeHomeId, available, connectionId, ctx],
+    [activeHomeId, available, ctx],
   );
 
   const cancelLogin = useCallback(async (): Promise<boolean> => {
     const controller = actionControllerRef.current;
-    if (!available || !connectionId || !controller || !loginState?.loginId) {
+    if (!available || !controller || !loginState?.loginId) {
       return false;
     }
     setActionError(null);
@@ -461,7 +431,6 @@ export function useCodexWorkspace(
         ctx,
         {
           capabilityKey,
-          connectionId,
           toolName: "codex.auth.login_cancel",
           arguments: { loginId: loginState.loginId },
         },
@@ -481,20 +450,17 @@ export function useCodexWorkspace(
       }
       return false;
     }
-  }, [available, connectionId, ctx, loginState?.loginId]);
+  }, [available, ctx, loginState?.loginId]);
 
   const isRefreshing =
-    connections.state === "loading" ||
     overview.status === "loading" ||
     accountResource.status === "loading" ||
     threadsList.loading;
 
   return {
-    connections,
-    connectionId,
-    selectConnection,
     available,
     overview,
+    overviewError,
     homes,
     activeHomeId,
     selectHome,

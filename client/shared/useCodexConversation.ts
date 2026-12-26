@@ -44,7 +44,6 @@ export interface RespondApprovalInput {
 
 interface ConversationOptions {
   ctx: CodexClientContext;
-  connectionId: string;
   available: boolean;
   homeId: string;
   selectedThreadId: string | null;
@@ -57,7 +56,6 @@ interface ConversationOptions {
 
 export function useCodexConversation({
   ctx,
-  connectionId,
   available,
   homeId,
   selectedThreadId,
@@ -91,10 +89,10 @@ export function useCodexConversation({
       }
       unlink();
     };
-  }, [ctx, connectionId, homeId]);
+  }, [ctx, homeId]);
 
   useEffect(() => {
-    if (!available || !connectionId || !selectedThreadId) {
+    if (!available || !selectedThreadId) {
       setThreadRead(null);
       setLoading(false);
       setError(null);
@@ -118,7 +116,6 @@ export function useCodexConversation({
       .call(
         {
           capabilityKey,
-          connectionId,
           toolName: "codex.thread.read",
           arguments: args,
         },
@@ -140,12 +137,11 @@ export function useCodexConversation({
       controller.abort();
       unlink();
     };
-  }, [ctx, connectionId, available, homeId, selectedThreadId, refreshTick]);
+  }, [ctx, available, homeId, selectedThreadId, refreshTick]);
 
   const shouldPoll = Boolean(
     visible &&
       available &&
-      connectionId &&
       selectedThreadId &&
       threadRead?.thread.id === selectedThreadId &&
       (threadRead.activeTurn?.state === "running" ||
@@ -169,7 +165,6 @@ export function useCodexConversation({
         const reply = await ctx.tools.call(
           {
             capabilityKey,
-            connectionId,
             toolName: "codex.turn.poll",
             arguments: args,
           },
@@ -207,14 +202,13 @@ export function useCodexConversation({
     shouldPoll,
     selectedThreadId,
     ctx,
-    connectionId,
     homeId,
     onRateLimits,
     onTurnFinished,
   ]);
 
   const loadEarlierTurns = useCallback(async () => {
-    if (!available || !connectionId || !threadRead || !threadRead.hasMore) return;
+    if (!available || !threadRead || !threadRead.hasMore) return;
     if (loadingEarlier) return;
     const controller = actionControllerRef.current;
     if (!controller || controller.signal.aborted) return;
@@ -232,7 +226,6 @@ export function useCodexConversation({
       const reply = await ctx.tools.call(
         {
           capabilityKey,
-          connectionId,
           toolName: "codex.thread.read",
           arguments: args,
         },
@@ -257,12 +250,12 @@ export function useCodexConversation({
     } finally {
       setLoadingEarlier(false);
     }
-  }, [available, connectionId, ctx, homeId, loadingEarlier, threadRead]);
+  }, [available, ctx, homeId, loadingEarlier, threadRead]);
 
   const startThread = useCallback(
     async (input: StartThreadInput): Promise<boolean> => {
       const controller = actionControllerRef.current;
-      if (!available || !connectionId || !controller || sending) return false;
+      if (!available || !controller || sending) return false;
       const prompt = input.prompt.trim();
       if (!prompt) return false;
       setSending(true);
@@ -280,7 +273,6 @@ export function useCodexConversation({
           ctx,
           {
             capabilityKey,
-            connectionId,
             toolName: "codex.thread.start",
             arguments: args,
           },
@@ -312,13 +304,13 @@ export function useCodexConversation({
         setSending(false);
       }
     },
-    [available, connectionId, ctx, homeId, onThreadStarted, sending],
+    [available, ctx, homeId, onThreadStarted, sending],
   );
 
   const sendTurn = useCallback(
     async (input: SendTurnInput): Promise<boolean> => {
       const controller = actionControllerRef.current;
-      if (!available || !connectionId || !controller || sending) return false;
+      if (!available || !controller || sending) return false;
       const prompt = input.prompt.trim();
       if (!prompt) return false;
       setSending(true);
@@ -337,7 +329,6 @@ export function useCodexConversation({
           ctx,
           {
             capabilityKey,
-            connectionId,
             toolName: "codex.turn.send",
             arguments: args,
           },
@@ -366,14 +357,14 @@ export function useCodexConversation({
         setSending(false);
       }
     },
-    [available, connectionId, ctx, homeId, sending],
+    [available, ctx, homeId, sending],
   );
 
   const steerTurn = useCallback(
     async (threadId: string, turnId: string, prompt: string): Promise<boolean> => {
       const controller = actionControllerRef.current;
       const trimmed = prompt.trim();
-      if (!available || !connectionId || !controller || !trimmed) return false;
+      if (!available || !controller || !trimmed) return false;
       setSending(true);
       setError(null);
       const args: Record<string, unknown> = {
@@ -387,7 +378,6 @@ export function useCodexConversation({
           ctx,
           {
             capabilityKey,
-            connectionId,
             toolName: "codex.turn.steer",
             arguments: args,
           },
@@ -403,13 +393,13 @@ export function useCodexConversation({
         setSending(false);
       }
     },
-    [available, connectionId, ctx, homeId],
+    [available, ctx, homeId],
   );
 
   const interruptTurn = useCallback(
     async (threadId: string, turnId?: string): Promise<boolean> => {
       const controller = actionControllerRef.current;
-      if (!available || !connectionId || !controller) return false;
+      if (!available || !controller) return false;
       setError(null);
       const args: Record<string, unknown> = { threadId };
       if (homeId) args.homeId = homeId;
@@ -419,7 +409,6 @@ export function useCodexConversation({
           ctx,
           {
             capabilityKey,
-            connectionId,
             toolName: "codex.turn.interrupt",
             arguments: args,
           },
@@ -433,13 +422,13 @@ export function useCodexConversation({
         return false;
       }
     },
-    [available, connectionId, ctx, homeId],
+    [available, ctx, homeId],
   );
 
   const respondApproval = useCallback(
     async (input: RespondApprovalInput): Promise<boolean> => {
       const controller = actionControllerRef.current;
-      if (!available || !connectionId || !controller) return false;
+      if (!available || !controller) return false;
       setResolvingApprovalId(input.approvalId);
       setError(null);
       const args: Record<string, unknown> = {
@@ -454,7 +443,6 @@ export function useCodexConversation({
           ctx,
           {
             capabilityKey,
-            connectionId,
             toolName: "codex.approval.respond",
             arguments: args,
           },
@@ -481,7 +469,7 @@ export function useCodexConversation({
         setResolvingApprovalId(null);
       }
     },
-    [available, connectionId, ctx, homeId],
+    [available, ctx, homeId],
   );
 
   return {

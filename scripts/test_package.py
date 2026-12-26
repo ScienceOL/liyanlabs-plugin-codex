@@ -120,7 +120,6 @@ class PackagingTests(unittest.TestCase):
             output_first = tmp_root / "out-first"
             output_second = tmp_root / "out-second"
             committed_tools = (package.PLUGIN_ROOT / "tools.json").read_bytes()
-            committed_config = (package.PLUGIN_ROOT / "configuration.json").read_bytes()
             committed_icon = (package.PLUGIN_ROOT / "assets/icon.png").read_bytes()
             author_hashes = {}
 
@@ -168,26 +167,35 @@ class PackagingTests(unittest.TestCase):
                 resources = plan_data["presentation"]["resources"]
                 self.assertEqual(
                     [item["path"] for item in resources],
-                    ["assets/icon.png", "configuration.json", "plugin.json", "tools.json"],
+                    ["assets/icon.png", "plugin.json", "tools.json"],
                 )
                 resource_map = {
                     item["path"]: base64.b64decode(item["contentBase64"], validate=True) for item in resources
                 }
                 self.assertEqual(resource_map["tools.json"], committed_tools)
-                self.assertEqual(resource_map["configuration.json"], committed_config)
                 self.assertEqual(resource_map["assets/icon.png"], committed_icon)
 
                 packaged_author = json.loads(resource_map["plugin.json"])
                 ext = packaged_author["extensions"]["com.liyanlabs"]
                 self.assertNotIn("nativeRuntime", ext)
-                self.assertEqual(ext["localProviders"][0]["entrypoint"]["path"], expected_provider)
+                provider_decl = ext["localProviders"][0]
+                self.assertEqual(provider_decl["entrypoint"]["path"], expected_provider)
+                self.assertEqual(provider_decl["connectionModes"], ["none"])
+                self.assertNotIn("configuration", provider_decl)
+                self.assertEqual(
+                    provider_decl["lifecycle"],
+                    {"mode": "persistent", "idleTimeoutSeconds": 900},
+                )
+                self.assertTrue(
+                    all(module.get("hasSettingsPage") is True for module in ext["clientModules"])
+                )
 
                 with tarfile.open(output_first / plan_data["package"], "r:gz") as archive:
                     modes = {member.name: member.mode for member in archive.getmembers()}
                     self.assertEqual(modes[expected_provider], 0o700)
                     self.assertEqual(modes["plugin.json"], 0o600)
                     self.assertEqual(modes["tools.json"], 0o600)
-                    self.assertEqual(modes["configuration.json"], 0o600)
+                    self.assertNotIn("configuration.json", modes)
                     self.assertEqual(modes["package-manifest.json"], 0o600)
 
             self.assertEqual(author_hashes[("darwin", "arm64")], author_hashes[("darwin", "x64")])
@@ -213,7 +221,7 @@ class PackagingTests(unittest.TestCase):
 
             tampered_plan = json.loads(plan_path.read_bytes())
             tampered_plan["presentation"]["resources"] = [
-                item for item in tampered_plan["presentation"]["resources"] if item["path"] != "configuration.json"
+                item for item in tampered_plan["presentation"]["resources"] if item["path"] != "tools.json"
             ]
             plan_path.write_bytes(package.encode(tampered_plan))
             with self.assertRaises(ValueError):

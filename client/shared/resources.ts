@@ -22,24 +22,18 @@ function buildAddress(pathname: string, params: Record<string, string>): string 
   return root + pathname + "?" + new URLSearchParams(params).toString();
 }
 
-export function overviewResourceAddress(
-  connectionId: string,
-  refreshTick = 0,
-): string {
+export function overviewResourceAddress(refreshTick = 0): string {
   return buildAddress("overview", {
-    connection: connectionId,
     refresh: String(refreshTick),
   });
 }
 
 export function accountResourceAddress(
-  connectionId: string,
   homeId: string,
   refreshTick = 0,
   forceRefresh = false,
 ): string {
   return buildAddress("account", {
-    connection: connectionId,
     home: homeId,
     refresh: String(refreshTick),
     force: forceRefresh ? "1" : "0",
@@ -60,22 +54,18 @@ function sleepWithSignal(signal: AbortSignal, delayMs: number): Promise<void> {
 }
 
 function parseResourceAddress(address: string): {
-  connectionId: string;
   pathname: string;
   homeId: string;
   forceRefresh: boolean;
 } {
   const parsed = new URL(address);
-  const connectionId = parsed.searchParams.get("connection") ?? "";
   if (
     parsed.protocol !== "liyanlabs-resource:" ||
-    parsed.hostname !== capabilityKey ||
-    !connectionId
+    parsed.hostname !== capabilityKey
   ) {
-    throw new Error("Select an online Codex device connection");
+    throw new Error("Invalid Codex resource address");
   }
   return {
-    connectionId,
     pathname: parsed.pathname,
     homeId: parsed.searchParams.get("home") ?? "",
     forceRefresh: parsed.searchParams.get("force") === "1",
@@ -98,7 +88,6 @@ export function registerCodexResources(ctx: CodexResourceContext): void {
               const result = await ctx.tools.call(
                 {
                   capabilityKey,
-                  connectionId: parsed.connectionId,
                   toolName: "codex.overview",
                   arguments: {},
                 },
@@ -115,7 +104,6 @@ export function registerCodexResources(ctx: CodexResourceContext): void {
               const result = await ctx.tools.call(
                 {
                   capabilityKey,
-                  connectionId: parsed.connectionId,
                   toolName: "codex.account.status",
                   arguments: args,
                 },

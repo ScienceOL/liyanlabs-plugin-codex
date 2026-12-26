@@ -77,21 +77,6 @@ export function CodexWorkspaceView({
           </Button>
         </View>
 
-        {model.connections.value.length > 1 ? (
-          <Select
-            label={copy.connection}
-            value={model.connectionId}
-            options={model.connections.value.map((connection) => ({
-              value: connection.id,
-              label:
-                connection.state === "active"
-                  ? connection.label
-                  : `${connection.label} · ${connection.state}`,
-            }))}
-            onChange={model.selectConnection}
-          />
-        ) : null}
-
         {model.homes.length > 0 ? (
           <Select
             label={copy.home}
@@ -104,26 +89,12 @@ export function CodexWorkspaceView({
           />
         ) : null}
 
-        {model.connections.state === "failed" ? (
+        {model.overviewError ? (
           <Text
             accessibilityRole="alert"
             style={[typography.caption, { color: colors.error }]}
           >
-            {copy.connectionsFailed}
-          </Text>
-        ) : null}
-        {model.connections.state === "live" &&
-        model.connections.value.length === 0 ? (
-          <Text style={[typography.caption, { color: colors.textSecondary }]}>
-            {copy.noConnections}
-          </Text>
-        ) : null}
-        {model.connectionId && !model.available ? (
-          <Text
-            accessibilityRole="alert"
-            style={[typography.caption, { color: colors.error }]}
-          >
-            {copy.unavailable}
+            {model.overviewError || copy.overviewFailed}
           </Text>
         ) : null}
         {model.actionError ? (
