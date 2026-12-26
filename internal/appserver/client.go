@@ -109,7 +109,7 @@ func SpawnClient(
 		"clientInfo": map[string]string{
 			"name":    "liyanlabs-plugin-codex",
 			"title":   "LiyanLabs Codex Plugin",
-			"version": "3.0.1",
+			"version": "3.0.2",
 		},
 		"capabilities": map[string]any{
 			"experimentalApi": true,

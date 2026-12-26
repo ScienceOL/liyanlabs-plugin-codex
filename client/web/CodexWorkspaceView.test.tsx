@@ -18,6 +18,7 @@ import type {
 import { registerCodexResources } from "../shared/resources";
 import { CodexSettingsView } from "./CodexSettingsView";
 import { CodexWorkspaceView } from "./CodexWorkspaceView";
+import { apply } from "./index";
 
 function jsonResult(json: Record<string, unknown>): ClientModuleToolResult {
   return { content: [{ type: "json", json }], isError: false };
@@ -646,5 +647,69 @@ describe("CodexWorkspaceView", () => {
     });
 
     dispose();
+  });
+
+  it("injects theme-aware scrollbar styling and cleans up on dispose", async () => {
+    const cleanups: Array<() => void | Promise<void>> = [];
+    const controller = new AbortController();
+    const registeredPanels: string[] = [];
+    let settingsRegistered = false;
+
+    apply({
+      signal: controller.signal,
+      effect: (factory) => {
+        const cleanupFn = factory();
+        if (typeof cleanupFn === "function") cleanups.push(cleanupFn);
+        return async () => {
+          if (typeof cleanupFn === "function") await cleanupFn();
+        };
+      },
+      resources: {
+        register: () => async () => {},
+        source: () => ({
+          getSnapshot: () => ({
+            status: "loading",
+            value: undefined,
+            failure: undefined,
+          }),
+          subscribe: () => () => {},
+        }),
+        pin: () => () => {},
+      },
+      tools: {
+        call: async () => jsonResult({}),
+        callAction: async () => jsonResult({}),
+      },
+      sidebarRightTabs: {
+        register: (definition) => {
+          registeredPanels.push(definition.id);
+          return async () => {};
+        },
+      },
+      settings: {
+        register: () => {
+          settingsRegistered = true;
+          return async () => {};
+        },
+      },
+    });
+
+    expect(registeredPanels).toEqual(["codex"]);
+    expect(settingsRegistered).toBe(true);
+
+    const styleNode = document.head.querySelector('style[data-liyan-codex="true"]');
+    expect(styleNode).toBeTruthy();
+    const css = styleNode?.textContent ?? "";
+    expect(css).toContain("color-scheme:light");
+    expect(css).toContain("color-scheme:dark");
+    expect(css).toContain("::-webkit-scrollbar{width:8px;height:8px}");
+    expect(css).toContain("::-webkit-scrollbar-button{display:none;width:0;height:0}");
+    expect(css).toContain("@supports not selector(::-webkit-scrollbar)");
+    expect(css).toContain("overscroll-behavior:contain");
+
+    for (const cleanupFn of cleanups) {
+      await cleanupFn();
+    }
+    expect(document.head.querySelector('style[data-liyan-codex="true"]')).toBeNull();
   });
 });
