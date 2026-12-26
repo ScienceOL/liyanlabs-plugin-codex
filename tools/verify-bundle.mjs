@@ -267,6 +267,14 @@ if (
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  const summary = verifyAllBundles();
+  let distDir;
+  if (process.argv.length === 4 && process.argv[2] === "--dist-dir") {
+    distDir = path.resolve(process.argv[3]);
+  } else if (process.argv.length !== 2) {
+    throw new Error(
+      "Usage: node tools/verify-bundle.mjs [--dist-dir <directory>]",
+    );
+  }
+  const summary = verifyAllBundles(distDir);
   process.stdout.write(JSON.stringify(summary, null, 2) + "\n");
 }

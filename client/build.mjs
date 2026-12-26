@@ -34,6 +34,7 @@ async function readManifestDeclarations() {
 
 export async function buildClientModules({
   outputDirectory = path.join(clientRoot, "dist"),
+  clientOutputRoot = null,
   write = true,
 } = {}) {
   if (esbuild.version !== requiredEsbuildVersion) {
@@ -122,16 +123,30 @@ export async function buildClientModules({
     modules.push({ ...declaration, files: [file] });
 
     if (write) {
-      await mkdir(outputDirectory, { recursive: true });
-      await writeFile(path.join(outputDirectory, `${platform}.js`), bytes);
+      const destination = clientOutputRoot
+        ? path.join(clientOutputRoot, expectedEntry)
+        : path.join(outputDirectory, `${platform}.js`);
+      await mkdir(path.dirname(destination), { recursive: true });
+      await writeFile(destination, bytes);
     }
   }
 
+  const metadata = {
+    schema: "liyanlabs.codex-client-build/1",
+    modules,
+  };
+
+  if (write && clientOutputRoot) {
+    await mkdir(clientOutputRoot, { recursive: true });
+    await writeFile(
+      path.join(clientOutputRoot, "client-build.json"),
+      JSON.stringify(metadata) + "\n",
+      "utf8",
+    );
+  }
+
   return {
-    metadata: {
-      schema: "liyanlabs.codex-client-build/1",
-      modules,
-    },
+    metadata,
     artifacts,
   };
 }
@@ -141,11 +156,16 @@ if (
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   let outputDirectory;
+  let clientOutputRoot = null;
   if (process.argv.length === 4 && process.argv[2] === "--output-dir") {
     outputDirectory = path.resolve(process.argv[3]);
+  } else if (process.argv.length === 4 && process.argv[2] === "--client-root") {
+    clientOutputRoot = path.resolve(process.argv[3]);
   } else if (process.argv.length !== 2) {
-    throw new Error("Usage: node client/build.mjs [--output-dir <directory>]");
+    throw new Error(
+      "Usage: node client/build.mjs [--output-dir <directory> | --client-root <directory>]",
+    );
   }
-  const result = await buildClientModules({ outputDirectory });
+  const result = await buildClientModules({ outputDirectory, clientOutputRoot });
   process.stdout.write(JSON.stringify(result.metadata) + "\n");
 }

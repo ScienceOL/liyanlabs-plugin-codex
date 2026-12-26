@@ -1,0 +1,395 @@
+name: Plugin Release
+
+on:
+  push:
+    tags:
+      - "plugin-v*"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target LiyanLabs catalog environment
+        type: choice
+        required: true
+        default: test
+        options:
+          - test
+          - uat
+          - prod
+      publish:
+        description: Upload release objects and publish signed admission to LiyanLabs catalog
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-plugin-release-${{ github.ref }}-${{ inputs.target || 'tag' }}
+  cancel-in-progress: false
+
+jobs:
+  client:
+    name: Build and test plugin client modules
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify release tag matches plugin manifest version
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          manifest_version="$(python scripts/package.py version)"
+          tag_name="${GITHUB_REF_NAME}"
+          if [ "$tag_name" != "plugin-v${manifest_version}" ] && [ "$tag_name" != "v${manifest_version}" ]; then
+            echo "Release tag '${tag_name}' does not match plugin.json version '${manifest_version}'" >&2
+            exit 1
+          fi
+      - name: Run packaging script unit tests
+        run: python -m unittest discover -s scripts -p "test_*.py" -v
+      - name: Install standalone client dependencies
+        run: npm ci
+      - name: Typecheck and test client modules
+        run: |
+          npm run typecheck
+          npm test
+      - name: Build and verify standalone client module bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          node client/build.mjs --client-root "$RUNNER_TEMP/codex-client"
+          node tools/verify-bundle.mjs --dist-dir "$RUNNER_TEMP/codex-client/client/dist"
+      - name: Upload built client resources
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-plugin-client
+          path: ${{ runner.temp }}/codex-client
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Package (${{ matrix.name }})
+    needs:
+      - client
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: darwin-arm64
+            platform: darwin
+            arch: arm64
+            goos: darwin
+            goarch: arm64
+            exe_suffix: ""
+          - name: darwin-x64
+            platform: darwin
+            arch: x64
+            goos: darwin
+            goarch: amd64
+            exe_suffix: ""
+          - name: linux-x64
+            platform: linux
+            arch: x64
+            goos: linux
+            goarch: amd64
+            exe_suffix: ""
+          - name: windows-x64
+            platform: windows
+            arch: x64
+            goos: windows
+            goarch: amd64
+            exe_suffix: ".exe"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download built client resources
+        uses: actions/download-artifact@v4
+        with:
+          name: codex-plugin-client
+          path: ${{ runner.temp }}/codex-client
+      - name: Verify Go vet and unit tests
+        if: matrix.name == 'linux-x64'
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Build provider binary and package target archive
+        shell: bash
+        env:
+          PLUGIN_RELEASE_BASE_URL: ${{ vars.PLUGIN_RELEASE_BASE_URL || 'https://releases.example.invalid/plugins/codex' }}
+        run: |
+          set -euo pipefail
+          output_dir="${{ runner.temp }}/codex-package"
+          provider_bin="${{ runner.temp }}/bin/liyanlabs-plugin-codex${{ matrix.exe_suffix }}"
+          mkdir -p "$(dirname "$provider_bin")"
+          CGO_ENABLED=0 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
+            go build -trimpath -ldflags "-s -w" -o "$provider_bin" ./cmd/liyanlabs-plugin-codex
+          python scripts/package.py package \
+            --provider-binary "$provider_bin" \
+            --platform "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}" \
+            --revision "${{ github.sha }}" \
+            --client-root "${{ runner.temp }}/codex-client" \
+            --output "$output_dir"
+          python scripts/package.py verify \
+            --plan "$output_dir/${{ matrix.platform }}-${{ matrix.arch }}.plan.json"
+      - name: Upload target package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-plugin-target-${{ matrix.name }}
+          path: ${{ runner.temp }}/codex-package
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-and-publish:
+    name: Sign and publish catalog admission
+    needs:
+      - package
+    runs-on: ubuntu-22.04
+    environment: ${{ inputs.target == 'prod' && 'production' || (inputs.target == 'uat' && 'uat' || 'plugin-catalog-test') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download all target packages and plans
+        uses: actions/download-artifact@v4
+        with:
+          pattern: codex-plugin-target-*
+          path: ${{ runner.temp }}/codex-release
+          merge-multiple: true
+      - name: Verify all four target plans
+        shell: bash
+        env:
+          PLUGIN_RELEASE_BASE_URL: ${{ vars.PLUGIN_RELEASE_BASE_URL || 'https://releases.example.invalid/plugins/codex' }}
+        run: |
+          set -euo pipefail
+          for plan_file in "${{ runner.temp }}/codex-release"/*.plan.json; do
+            python scripts/package.py verify --plan "$plan_file"
+          done
+      - name: Upload immutable release objects to storage
+        if: github.event_name == 'push' || inputs.publish == true
+        shell: bash
+        env:
+          RELEASE_DIR: ${{ runner.temp }}/codex-release
+          RELEASE_BASE_URL: ${{ vars.PLUGIN_RELEASE_BASE_URL }}
+          RUSTFS_RELEASE_ACCESS_KEY: ${{ secrets.RUSTFS_RELEASE_ACCESS_KEY }}
+          RUSTFS_RELEASE_SECRET_KEY: ${{ secrets.RUSTFS_RELEASE_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import datetime
+          import hashlib
+          import hmac
+          import json
+          import os
+          from pathlib import Path
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          access_key = os.environ["RUSTFS_RELEASE_ACCESS_KEY"].strip()
+          secret_key = os.environ["RUSTFS_RELEASE_SECRET_KEY"].strip()
+          if not access_key or not secret_key:
+              raise SystemExit("missing release storage credentials")
+          release_dir = Path(os.environ["RELEASE_DIR"])
+          base_url = os.environ.get("RELEASE_BASE_URL", "").strip().rstrip("/")
+          if not base_url:
+              raise SystemExit("missing PLUGIN_RELEASE_BASE_URL variable")
+
+          class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  raise urllib.error.HTTPError(req.full_url, code, f"unexpected redirect ({code})", headers, fp)
+
+          opener = urllib.request.build_opener(NoRedirectHandler())
+
+          def s3_error_code(body):
+              try:
+                  root = ET.fromstring(body)
+                  node = root.find("Code")
+                  if node is not None and node.text:
+                      return node.text.strip()
+              except ET.ParseError:
+                  pass
+              return ""
+
+          def sigv4_request(method, url, body=b"", extra_headers=None, timeout=120):
+              parsed = urllib.parse.urlsplit(url)
+              if parsed.scheme != "https" or not parsed.netloc:
+                  raise SystemExit(f"invalid release storage URL: {url}")
+              now = datetime.datetime.now(datetime.timezone.utc)
+              amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+              date_stamp = now.strftime("%Y%m%d")
+              region = "us-east-1"
+              service = "s3"
+              payload_hash = hashlib.sha256(body).hexdigest()
+              headers = {
+                  "host": parsed.netloc,
+                  "x-amz-content-sha256": payload_hash,
+                  "x-amz-date": amz_date,
+              }
+              for header_name, header_value in (extra_headers or {}).items():
+                  headers[header_name.lower()] = header_value.strip()
+              signed_keys = sorted(headers.keys())
+              canonical_headers = "".join(f"{key}:{headers[key]}\n" for key in signed_keys)
+              signed_headers = ";".join(signed_keys)
+              canonical_request = (
+                  f"{method}\n{parsed.path}\n{parsed.query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+              )
+              credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+              string_to_sign = (
+                  f"AWS4-HMAC-SHA256\n{amz_date}\n{credential_scope}\n"
+                  f"{hashlib.sha256(canonical_request.encode('utf-8')).hexdigest()}"
+              )
+
+              def sign_part(key, message):
+                  return hmac.new(key, message.encode("utf-8"), hashlib.sha256).digest()
+
+              signing_key = sign_part(
+                  sign_part(
+                      sign_part(sign_part(("AWS4" + secret_key).encode("utf-8"), date_stamp), region),
+                      service,
+                  ),
+                  "aws4_request",
+              )
+              signature = hmac.new(signing_key, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+              request_headers = {
+                  **headers,
+                  "authorization": (
+                      f"AWS4-HMAC-SHA256 Credential={access_key}/{credential_scope}, "
+                      f"SignedHeaders={signed_headers}, Signature={signature}"
+                  ),
+              }
+              request = urllib.request.Request(
+                  url,
+                  data=body if method == "PUT" else None,
+                  method=method,
+                  headers=request_headers,
+              )
+              for attempt in range(1, 4):
+                  try:
+                      with opener.open(request, timeout=timeout) as response:
+                          response_headers = {key.lower(): value for key, value in response.headers.items()}
+                          return response.status, response_headers, ""
+                  except urllib.error.HTTPError as err:
+                      error_body = err.read(4096)
+                      response_headers = {key.lower(): value for key, value in err.headers.items()} if err.headers else {}
+                      if 500 <= err.code < 600 and attempt < 3:
+                          time.sleep(attempt * 3)
+                          continue
+                      return err.code, response_headers, s3_error_code(error_body)
+                  except urllib.error.URLError:
+                      if attempt < 3:
+                          time.sleep(attempt * 3)
+                          continue
+                      raise
+
+          uploaded = set()
+          for plan_path in sorted(release_dir.glob("*.plan.json")):
+              plan = json.loads(plan_path.read_bytes())
+              artifact = plan["artifact"]
+              entries = (
+                  (plan["package"], artifact["packageSha256"], artifact["packageSize"]),
+                  (plan["manifest"], artifact["manifestSha256"], artifact["manifestSize"]),
+              )
+              for rel_path, expected_sha, expected_size in entries:
+                  if rel_path in uploaded:
+                      continue
+                  local_file = release_dir / rel_path
+                  raw_bytes = local_file.read_bytes()
+                  actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+                  if len(raw_bytes) != expected_size or actual_sha != expected_sha:
+                      raise SystemExit(f"digest or size mismatch before upload: {rel_path}")
+                  destination_url = f"{base_url}/{rel_path}"
+                  status_code, _, error_code = sigv4_request(
+                      "PUT",
+                      destination_url,
+                      body=raw_bytes,
+                      extra_headers={
+                          "If-None-Match": "*",
+                          "x-amz-meta-sha256": expected_sha,
+                      },
+                      timeout=120,
+                  )
+                  if status_code in {409, 412}:
+                      head_status, headers, head_error = sigv4_request("HEAD", destination_url, timeout=60)
+                      if head_status != 200:
+                          detail = f" ({head_error})" if head_error else ""
+                          raise SystemExit(f"HEAD verification failed for existing object {rel_path}: HTTP {head_status}{detail}")
+                      remote_size = headers.get("content-length")
+                      remote_sha = headers.get("x-amz-meta-sha256")
+                      if remote_size != str(expected_size) or remote_sha != expected_sha:
+                          raise SystemExit(
+                              f"existing object mismatch for {rel_path}: size={remote_size} (want {expected_size}), sha={remote_sha} (want {expected_sha})"
+                          )
+                  elif status_code not in {200, 201, 204}:
+                      detail = f" ({error_code})" if error_code else ""
+                      raise SystemExit(f"upload failed for {rel_path}: HTTP {status_code}{detail}")
+                  uploaded.add(rel_path)
+          print(f"uploaded {len(uploaded)} immutable release objects")
+          PY
+      - name: Assemble and sign catalog admission document
+        if: github.event_name == 'push' || inputs.publish == true
+        shell: bash
+        env:
+          PLUGIN_RELEASE_BASE_URL: ${{ vars.PLUGIN_RELEASE_BASE_URL }}
+          PLUGIN_RELEASE_SIGNING_SEED: ${{ secrets.PLUGIN_RELEASE_SIGNING_SEED }}
+          PLUGIN_RELEASE_SIGNING_KEY_ID: ${{ vars.PLUGIN_RELEASE_SIGNING_KEY_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PLUGIN_RELEASE_BASE_URL:-}" ]; then
+            echo "missing PLUGIN_RELEASE_BASE_URL variable" >&2
+            exit 1
+          fi
+          python scripts/package.py assemble \
+            --plans "${{ runner.temp }}/codex-release" \
+            --output "${{ runner.temp }}/codex-release/admission.json"
+      - name: Publish signed release to LiyanLabs catalog
+        if: github.event_name == 'push' || inputs.publish == true
+        shell: bash
+        env:
+          PLUGIN_CATALOG_API_ORIGIN: ${{ vars.PLUGIN_CATALOG_API_ORIGIN }}
+          PLUGIN_CATALOG_ADMIN_SECRET: ${{ secrets.PLUGIN_CATALOG_ADMIN_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PLUGIN_CATALOG_API_ORIGIN:-}" ]; then
+            echo "missing PLUGIN_CATALOG_API_ORIGIN variable" >&2
+            exit 1
+          fi
+          python scripts/package.py publish \
+            --admission "${{ runner.temp }}/codex-release/admission.json" \
+            --api-origin "$PLUGIN_CATALOG_API_ORIGIN"
+      - name: Upload signed admission artifact
+        if: github.event_name == 'push' || inputs.publish == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-plugin-admission-${{ github.sha }}
+          path: ${{ runner.temp }}/codex-release/admission.json
+          if-no-files-found: error
+          retention-days: 30
