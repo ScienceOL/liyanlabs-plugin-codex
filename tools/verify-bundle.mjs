@@ -1,6 +1,14 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
@@ -8,6 +16,95 @@ import vm from "node:vm";
 const toolsRoot = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(toolsRoot);
 const localRequire = createRequire(path.join(packageRoot, "package.json"));
+const hermesBinaries = {
+  win32: "win64-bin/hermesc.exe",
+  darwin: "osx-bin/hermesc",
+  linux: "linux64-bin/hermesc",
+};
+
+function resolveHermescPath() {
+  const relativeBinary = hermesBinaries[process.platform];
+  if (!relativeBinary) {
+    return null;
+  }
+  const hermesPackageDir = path.dirname(
+    localRequire.resolve("hermes-compiler/package.json"),
+  );
+  const hermesPath = path.join(hermesPackageDir, "hermesc", relativeBinary);
+  if (!existsSync(hermesPath)) {
+    throw new Error(
+      `Missing hermesc binary for ${process.platform} at ${hermesPath}`,
+    );
+  }
+  return hermesPath;
+}
+
+function runHermesCompile(hermesPath, inputPath, outPath, label) {
+  try {
+    execFileSync(
+      hermesPath,
+      [
+        "-w",
+        "-ferror-limit=1",
+        "-max-diagnostic-width=100",
+        "-emit-binary",
+        "-out",
+        outPath,
+        inputPath,
+      ],
+      { stdio: "pipe", encoding: "utf8" },
+    );
+  } catch (error) {
+    const stderr = typeof error?.stderr === "string" ? error.stderr.trim() : "";
+    const stdout = typeof error?.stdout === "string" ? error.stdout.trim() : "";
+    const detail =
+      stderr ||
+      stdout ||
+      (error instanceof Error ? error.message : String(error));
+    throw new Error(`hermesc rejected native bundle (${label}): ${detail}`);
+  }
+}
+
+function verifyNativeHermesBundle(bundlePath, source) {
+  const babel = localRequire("@babel/core");
+  const transformBlockScoping = localRequire(
+    "@babel/plugin-transform-block-scoping",
+  );
+  babel.transformSync(source, {
+    babelrc: false,
+    configFile: false,
+    plugins: [[transformBlockScoping, { throwIfClosureRequired: true }]],
+  });
+
+  const hermesPath = resolveHermescPath();
+  if (!hermesPath) {
+    return;
+  }
+
+  const tempDir = mkdtempSync(path.join(tmpdir(), "codex-hermes-verify-"));
+  try {
+    runHermesCompile(
+      hermesPath,
+      bundlePath,
+      path.join(tempDir, "native.hbc"),
+      "raw bundle",
+    );
+    const wrappedPath = path.join(tempDir, "native-wrapped.js");
+    writeFileSync(
+      wrappedPath,
+      `(function(register){"use strict";\n${source}})`,
+      "utf8",
+    );
+    runHermesCompile(
+      hermesPath,
+      wrappedPath,
+      path.join(tempDir, "native-wrapped.hbc"),
+      "Function wrapper",
+    );
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+}
 
 const webUiExports = {
   getLocale: () => "en",
@@ -79,6 +176,10 @@ export function verifyPlatformBundle(platform, bundlePath) {
   const bytes = readFileSync(bundlePath);
   const source = bytes.toString("utf8");
   const sha256 = createHash("sha256").update(bytes).digest("hex");
+
+  if (platform === "native") {
+    verifyNativeHermesBundle(bundlePath, source);
+  }
 
   let registration = null;
   const appendedStyles = [];
