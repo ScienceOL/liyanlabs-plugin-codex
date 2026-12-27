@@ -21,15 +21,7 @@ export function SignInNative({ model, copy }: SignInNativeProps) {
   const loginState = model.loginState;
 
   return (
-    <View
-      style={[
-        styles.card,
-        { backgroundColor: colors.surfaceRaised, borderColor: colors.separator },
-      ]}
-    >
-      <Text style={[typography.bodySemibold, { color: colors.text }]}>
-        {copy.signInSection}
-      </Text>
+    <View style={styles.section}>
       <View style={styles.rowWrap}>
         <Button
           size="sm"
@@ -51,7 +43,15 @@ export function SignInNative({ model, copy }: SignInNativeProps) {
         </Button>
       </View>
       {loginState ? (
-        <View style={styles.smallGap}>
+        <View
+          style={[
+            styles.deviceBox,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.separatorStrong,
+            },
+          ]}
+        >
           <Text style={[typography.caption, { color: colors.text }]}>
             {loginState.state === "pending"
               ? copy.loginPending
@@ -101,13 +101,13 @@ export function SignInNative({ model, copy }: SignInNativeProps) {
 }
 
 const styles = StyleSheet.create({
-  card: {
+  section: { gap: spacing.sm },
+  deviceBox: {
     borderWidth: 1,
     borderRadius: 10,
-    padding: spacing.md,
-    gap: spacing.sm,
+    padding: spacing.sm,
+    gap: spacing.xs,
   },
-  smallGap: { gap: spacing.xs },
   rowWrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   deviceCode: {
     fontFamily: "monospace",

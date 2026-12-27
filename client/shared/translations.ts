@@ -1,4 +1,5 @@
 import type {
+  CodexAccountStatus,
   CodexApprovalPolicy,
   CodexAuthMode,
   CodexHomeKind,
@@ -161,6 +162,26 @@ const en = {
   policyNever: "Never",
   updatedAt: "Updated",
   actionFailed: "Action failed.",
+  allThreads: "All threads",
+  recentThreads: "Recent",
+  switchThread: "Switch thread",
+  usageTrends: "Trends",
+  hideTrends: "Hide",
+  moreActions: "More actions",
+  composerOptions: "Run options",
+  pendingApproval: "Needs approval",
+  hubPromptPlaceholder: "Dispatch a task to Codex, or pick a thread below…",
+  threadPromptPlaceholder: "Message Codex to inspect, edit, or run commands…",
+  workspacePicker: "Directory",
+  defaultWorkspace: "Default dir",
+  recent14Days: "Last 14 days",
+  justNow: "Just now",
+  minutesAgoSuffix: "m ago",
+  hoursAgoSuffix: "h ago",
+  yesterday: "Yesterday",
+  daysAgoSuffix: "d ago",
+  resetsInPrefix: "Resets in ",
+  resetsInSuffix: "",
 };
 
 const zh: typeof en = {
@@ -315,6 +336,26 @@ const zh: typeof en = {
   policyNever: "从不询问",
   updatedAt: "更新于",
   actionFailed: "操作执行失败。",
+  allThreads: "全部会话",
+  recentThreads: "最近会话",
+  switchThread: "切换会话",
+  usageTrends: "用量趋势",
+  hideTrends: "收起",
+  moreActions: "更多操作",
+  composerOptions: "参数设置",
+  pendingApproval: "待确认",
+  hubPromptPlaceholder: "给 Codex 派发新任务，或点击下方会话继续对话…",
+  threadPromptPlaceholder: "继续向 Codex 发消息，直接在本机目录中排查、修改或执行命令…",
+  workspacePicker: "工作目录",
+  defaultWorkspace: "默认目录",
+  recent14Days: "近 14 日用量",
+  justNow: "刚刚",
+  minutesAgoSuffix: " 分钟前",
+  hoursAgoSuffix: " 小时前",
+  yesterday: "昨天",
+  daysAgoSuffix: " 天前",
+  resetsInPrefix: "",
+  resetsInSuffix: " 后重置",
 };
 
 const ja: typeof en = {
@@ -472,6 +513,26 @@ const ja: typeof en = {
   policyNever: "確認しない",
   updatedAt: "更新",
   actionFailed: "操作に失敗しました。",
+  allThreads: "すべてのスレッド",
+  recentThreads: "最近のスレッド",
+  switchThread: "スレッドを切替",
+  usageTrends: "利用推移",
+  hideTrends: "閉じる",
+  moreActions: "その他の操作",
+  composerOptions: "実行オプション",
+  pendingApproval: "承認待ち",
+  hubPromptPlaceholder: "Codex にタスクを送信、または下のスレッドを選択…",
+  threadPromptPlaceholder: "Codex に調査・編集・コマンド実行を指示…",
+  workspacePicker: "ディレクトリ",
+  defaultWorkspace: "既定ディレクトリ",
+  recent14Days: "直近 14 日間",
+  justNow: "たった今",
+  minutesAgoSuffix: "分前",
+  hoursAgoSuffix: "時間前",
+  yesterday: "昨日",
+  daysAgoSuffix: "日前",
+  resetsInPrefix: "リセットまで ",
+  resetsInSuffix: "",
 };
 
 export type CodexLabels = typeof en;
@@ -614,4 +675,72 @@ export function shortWorkspacePath(cwd: string): string {
   const parts = cwd.replace(/\\/g, "/").split("/").filter(Boolean);
   if (parts.length <= 2) return cwd;
   return `…/${parts.slice(-2).join("/")}`;
+}
+
+export function folderBaseName(cwd: string): string {
+  if (!cwd) return "";
+  const parts = cwd.replace(/\\/g, "/").split("/").filter(Boolean);
+  return parts[parts.length - 1] ?? cwd;
+}
+
+export function formatRelativeTime(
+  copy: CodexLabels,
+  iso: string | undefined,
+  nowMs = Date.now(),
+): string {
+  if (!iso) return "";
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return "";
+  const diffSeconds = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+  if (diffSeconds < 60) return copy.justNow;
+  const minutes = Math.floor(diffSeconds / 60);
+  if (minutes < 60) return `${minutes}${copy.minutesAgoSuffix}`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}${copy.hoursAgoSuffix}`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return copy.yesterday;
+  if (days < 30) return `${days}${copy.daysAgoSuffix}`;
+  return formatShortDate(iso);
+}
+
+export function formatResetPhrase(
+  copy: CodexLabels,
+  resetsAt: string | undefined,
+  resetAfterSeconds: number | undefined,
+  nowMs = Date.now(),
+): string {
+  const countdown = formatCountdown(resetsAt, resetAfterSeconds, nowMs);
+  if (countdown === "—") return "—";
+  return `${copy.resetsInPrefix}${countdown}${copy.resetsInSuffix}`;
+}
+
+export function hasMeaningfulBalance(balance: string | undefined): boolean {
+  if (!balance) return false;
+  const normalized = balance.trim().replace(/^[$€£¥]/, "").trim();
+  if (!normalized) return false;
+  const numeric = Number(normalized);
+  if (Number.isFinite(numeric)) return numeric > 0;
+  return true;
+}
+
+export function formatPlanLabel(
+  copy: CodexLabels,
+  account: Pick<CodexAccountStatus, "planType" | "authMode">,
+): string {
+  const normalized = account.planType?.trim();
+  if (!normalized) return authModeLabel(copy, account.authMode);
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+}
+
+export function formatCreditsNotice(
+  copy: CodexLabels,
+  account: Pick<CodexAccountStatus, "credits" | "spendControl">,
+): string | null {
+  if (account.credits?.unlimited) return copy.unlimitedCredits;
+  if (hasMeaningfulBalance(account.credits?.balance)) {
+    return `${copy.balanceLabel}: ${account.credits?.balance}`;
+  }
+  if (account.spendControl?.reached) return copy.spendReached;
+  if (account.credits?.overageLimitReached) return copy.overageReached;
+  return null;
 }

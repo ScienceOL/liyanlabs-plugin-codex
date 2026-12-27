@@ -132,7 +132,7 @@ export function ApprovalCardNative({
             </Button>
             <Button
               size="sm"
-              variant="danger"
+              variant="ghost"
               fullWidth={false}
               disabled={busy}
               onPress={() => respond("decline")}
@@ -162,7 +162,7 @@ export function ApprovalCardNative({
           </Button>
           <Button
             size="sm"
-            variant="danger"
+            variant="ghost"
             fullWidth={false}
             disabled={busy}
             onPress={() => respond("decline")}

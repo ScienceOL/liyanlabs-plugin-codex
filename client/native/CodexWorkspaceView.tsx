@@ -2,7 +2,7 @@ import { useState } from "react";
 import {
   Button,
   CapsuleContentViewport,
-  SegmentedControl,
+  Pressable,
   Select,
   StyleSheet,
   Text,
@@ -17,12 +17,16 @@ import type {
   CapsuleExtensionProps,
   CodexClientContext,
 } from "../shared/hostTypes";
-import { homeKindLabel, labels } from "../shared/translations";
+import {
+  formatPercent,
+  formatPlanLabel,
+  formatRateWindowBadge,
+  homeKindLabel,
+  labels,
+} from "../shared/translations";
 import { ConversationNative } from "./ConversationNative";
 import { ThreadListNative } from "./ThreadListNative";
-import { UsageAccountNative } from "./UsageAccountNative";
-
-type NativeTab = "threads" | "chat" | "usage";
+import { UsageSummaryNative } from "./UsageSummaryNative";
 
 export interface CodexNativeViewProps extends CapsuleExtensionProps {
   context: CodexClientContext;
@@ -42,16 +46,33 @@ export function CodexWorkspaceView({
     visible,
     onAddressChange,
   });
-  const [tab, setTab] = useState<NativeTab>("threads");
+  const [homePickerOpen, setHomePickerOpen] = useState(false);
+  const [quotaSheetOpen, setQuotaSheetOpen] = useState(false);
+
+  const inThread = Boolean(model.selectedThreadId);
+  const activeHome = model.homes.find(
+    (home) => home.homeId === model.activeHomeId,
+  );
+  const activeThreadTitle =
+    model.conversation.threadRead?.thread.title ||
+    model.threadsList.threads.find(
+      (entry) => entry.id === model.selectedThreadId,
+    )?.title ||
+    copy.untitledThread;
+  const primaryWindow = model.accountStatus?.rateLimits?.primary;
+  const planDisplay = model.accountStatus
+    ? formatPlanLabel(copy, model.accountStatus)
+    : null;
 
   const openThread = (threadId: string) => {
+    setHomePickerOpen(false);
+    setQuotaSheetOpen(false);
     model.selectThread(threadId);
-    setTab("chat");
   };
 
-  const startNewThread = () => {
+  const backToHub = () => {
+    setQuotaSheetOpen(false);
     model.selectThread(null);
-    setTab("chat");
   };
 
   return (
@@ -59,25 +80,95 @@ export function CodexWorkspaceView({
       style={[styles.root, { backgroundColor: colors.surface }]}
       testID="codex-native-workspace"
     >
-      <View
-        style={[styles.header, { borderBottomColor: colors.separator }]}
-      >
+      <View style={[styles.header, { borderBottomColor: colors.separator }]}>
         <View style={styles.headerRow}>
-          <Text style={[typography.bodySemibold, { color: colors.text }]}>
-            {copy.title}
-          </Text>
-          <Button
-            size="sm"
-            variant="ghost"
-            fullWidth={false}
-            loading={model.isRefreshing}
-            onPress={model.refreshAll}
-          >
-            {copy.refresh}
-          </Button>
+          {inThread ? (
+            <View style={styles.headerLeft}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={backToHub}
+                style={styles.backBtn}
+              >
+                <Text
+                  style={[typography.captionMedium, { color: colors.textSecondary }]}
+                >
+                  ‹ {copy.allThreads}
+                </Text>
+              </Pressable>
+              <Text
+                numberOfLines={1}
+                style={[
+                  typography.bodySemibold,
+                  styles.flexTitle,
+                  { color: colors.text },
+                ]}
+              >
+                {activeThreadTitle}
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.headerLeft}>
+              <Text style={[typography.bodySemibold, { color: colors.text }]}>
+                {copy.title}
+              </Text>
+              {model.homes.length > 1 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setHomePickerOpen((current) => !current)}
+                  style={styles.pillBtn}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[typography.caption, { color: colors.textSecondary }]}
+                  >
+                    {activeHome?.label ?? copy.chooseHome}{" "}
+                    {homePickerOpen ? "▴" : "▾"}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          )}
+
+          <View style={styles.headerRight}>
+            {inThread && model.accountStatus ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={copy.usage}
+                onPress={() => setQuotaSheetOpen((current) => !current)}
+                style={[
+                  styles.quotaPill,
+                  {
+                    borderColor: colors.separatorStrong,
+                    backgroundColor: colors.surfaceRaised,
+                  },
+                ]}
+              >
+                <Text style={[typography.footnote, { color: colors.text }]}>
+                  {[
+                    planDisplay,
+                    primaryWindow
+                      ? `${formatRateWindowBadge(primaryWindow.windowMinutes, "5h")} ${formatPercent(primaryWindow.usedPercent)}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            <Button
+              size="sm"
+              variant="ghost"
+              fullWidth={false}
+              loading={model.isRefreshing}
+              onPress={model.refreshAll}
+            >
+              {copy.refresh}
+            </Button>
+          </View>
         </View>
 
-        {model.homes.length > 0 ? (
+        {!inThread && homePickerOpen && model.homes.length > 0 ? (
           <Select
             label={copy.home}
             value={model.activeHomeId}
@@ -85,8 +176,15 @@ export function CodexWorkspaceView({
               value: home.homeId,
               label: `${home.label} · ${homeKindLabel(copy, home.kind)}`,
             }))}
-            onChange={model.selectHome}
+            onChange={(value) => {
+              model.selectHome(value);
+              setHomePickerOpen(false);
+            }}
           />
+        ) : null}
+
+        {inThread && quotaSheetOpen ? (
+          <UsageSummaryNative model={model} copy={copy} defaultExpanded />
         ) : null}
 
         {model.overviewError ? (
@@ -105,34 +203,20 @@ export function CodexWorkspaceView({
             {model.actionError}
           </Text>
         ) : null}
-
-        <SegmentedControl
-          segments={[
-            { value: "threads", label: copy.tabsThreads },
-            { value: "chat", label: copy.tabsChat },
-            { value: "usage", label: copy.tabsUsage },
-          ]}
-          value={tab}
-          onChange={setTab}
-          accessibilityLabel={copy.title}
-        />
       </View>
 
       <CapsuleContentViewport
         enabled={visible !== false}
         backgroundColor={colors.surface}
       >
-        {tab === "threads" ? (
+        {inThread ? (
+          <ConversationNative model={model} copy={copy} />
+        ) : (
           <ThreadListNative
             model={model}
             copy={copy}
             onOpenThread={openThread}
-            onStartNewThread={startNewThread}
           />
-        ) : tab === "chat" ? (
-          <ConversationNative model={model} copy={copy} />
-        ) : (
-          <UsageAccountNative model={model} copy={copy} />
         )}
       </CapsuleContentViewport>
     </View>
@@ -142,13 +226,35 @@ export function CodexWorkspaceView({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: {
-    padding: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
     gap: spacing.sm,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: spacing.sm,
+  },
+  headerLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  headerRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+  },
+  flexTitle: { flex: 1 },
+  backBtn: { paddingVertical: 4, paddingRight: 4 },
+  pillBtn: { paddingVertical: 4, paddingHorizontal: 6 },
+  quotaPill: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
 });

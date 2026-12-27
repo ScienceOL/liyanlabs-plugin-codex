@@ -55,19 +55,29 @@ export function ApprovalCard({
       data-testid={`approval-card-${approval.approvalId}`}
     >
       <div className="codex-plugin-approval-head">
-        <strong>{approval.title || approvalKindLabel(copy, approval.kind)}</strong>
-        <span className="codex-plugin-chip" data-tone="warn">
-          {approvalKindLabel(copy, approval.kind)}
+        <span className="codex-plugin-approval-title">
+          <span className="codex-plugin-dot" data-tone="warn" />
+          <span>{approval.title || approvalKindLabel(copy, approval.kind)}</span>
+        </span>
+        <span className="codex-plugin-approval-tag">
+          {copy.approvalRequired}
         </span>
       </div>
-      {approval.summary ? <p>{approval.summary}</p> : null}
+      {approval.summary ? (
+        <p className="codex-plugin-muted" style={{ fontSize: 12.5 }}>
+          {approval.summary}
+        </p>
+      ) : null}
       {approval.command ? (
         <pre className="codex-plugin-codeblock codex-plugin-mono">
-          {approval.command}
+          $ {approval.command}
         </pre>
       ) : null}
       {approval.cwd ? (
-        <span className="codex-plugin-muted codex-plugin-mono">
+        <span
+          className="codex-plugin-muted codex-plugin-mono"
+          style={{ fontSize: 11.5 }}
+        >
           {approval.cwd}
         </span>
       ) : null}
@@ -137,7 +147,7 @@ export function ApprovalCard({
             <Button
               type="button"
               size="sm"
-              variant="outline"
+              variant="ghost"
               disabled={busy}
               onClick={() => submitDecision("decline")}
             >
@@ -168,7 +178,7 @@ export function ApprovalCard({
           <Button
             type="button"
             size="sm"
-            variant="destructive"
+            variant="ghost"
             disabled={busy}
             onClick={() => submitDecision("decline")}
           >

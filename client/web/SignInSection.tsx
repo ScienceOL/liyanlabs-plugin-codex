@@ -23,10 +23,7 @@ export function SignInSection({ model, copy }: SignInSectionProps) {
   };
 
   return (
-    <section className="codex-plugin-section">
-      <div className="codex-plugin-section-head">
-        <span>{copy.signInSection}</span>
-      </div>
+    <div className="codex-plugin-turn">
       <div className="codex-plugin-approval-actions">
         <Button
           type="button"
@@ -102,6 +99,6 @@ export function SignInSection({ model, copy }: SignInSectionProps) {
           ) : null}
         </div>
       ) : null}
-    </section>
+    </div>
   );
 }

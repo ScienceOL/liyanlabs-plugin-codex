@@ -21,7 +21,7 @@ const (
 	maxFrameBytes      = 1 << 20
 	maxInFlightCalls   = 32
 	mcpVersion         = "2025-06-18"
-	serverVersionLabel = "3.0.2"
+	serverVersionLabel = "3.1.0"
 )
 
 type rpcRequest struct {

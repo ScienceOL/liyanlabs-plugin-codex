@@ -1,10 +1,10 @@
+import { useState } from "react";
 import {
   Button,
   Input,
   Pressable,
   ScrollView,
   SegmentedControl,
-  Select,
   StyleSheet,
   Text,
   View,
@@ -12,38 +12,48 @@ import {
   typography,
   useThemeColors,
 } from "@liyanlabs/plugin-ui";
+import type { CodexThreadSummary } from "../shared/contract";
 import type { CodexWorkspaceModel } from "../shared/hooks";
 import {
-  formatTokens,
-  shortWorkspacePath,
+  folderBaseName,
+  formatRelativeTime,
   threadStatusLabel,
   type CodexLabels,
 } from "../shared/translations";
+import { ComposerNative } from "./ComposerNative";
+import { UsageSummaryNative } from "./UsageSummaryNative";
 
 interface ThreadListNativeProps {
   model: CodexWorkspaceModel;
   copy: CodexLabels;
   onOpenThread: (threadId: string) => void;
-  onStartNewThread: () => void;
 }
-
-const allWorkspacesValue = "__all__";
 
 export function ThreadListNative({
   model,
   copy,
   onOpenThread,
-  onStartNewThread,
 }: ThreadListNativeProps) {
   const { colors } = useThemeColors();
+  const [actionsThreadId, setActionsThreadId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
 
-  const workspaceOptions = [
-    { value: allWorkspacesValue, label: copy.allWorkspaces },
-    ...model.threadsList.workspaces.map((cwd) => ({
-      value: cwd,
-      label: shortWorkspacePath(cwd),
-    })),
-  ];
+  const beginRename = (thread: CodexThreadSummary) => {
+    setActionsThreadId(null);
+    setRenamingId(thread.id);
+    setRenameDraft(thread.title);
+  };
+
+  const commitRename = async (threadId: string) => {
+    const trimmed = renameDraft.trim();
+    if (!trimmed) return;
+    const ok = await model.manageThread(threadId, "rename", trimmed);
+    if (ok) {
+      setRenamingId(null);
+      setRenameDraft("");
+    }
+  };
 
   return (
     <ScrollView
@@ -51,52 +61,35 @@ export function ThreadListNative({
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
     >
-      <Button
-        variant="primary"
-        size="sm"
-        disabled={!model.available}
-        onPress={onStartNewThread}
-      >
-        {copy.newThread}
-      </Button>
+      <UsageSummaryNative model={model} copy={copy} />
 
-      <Input
-        value={model.threadQuery.search}
-        onChangeText={(text) =>
-          model.setThreadQuery((current) => ({ ...current, search: text }))
-        }
-        placeholder={copy.searchPlaceholder}
-        accessibilityLabel={copy.searchPlaceholder}
-        size="sm"
-      />
+      <ComposerNative model={model} copy={copy} mode="hub" />
 
-      <SegmentedControl
-        segments={[
-          { value: "active", label: copy.activeThreads },
-          { value: "archived", label: copy.archivedThreads },
-        ]}
-        value={model.threadQuery.archived ? "archived" : "active"}
-        onChange={(value) =>
-          model.setThreadQuery((current) => ({
-            ...current,
-            archived: value === "archived",
-          }))
-        }
-      />
-
-      {model.threadsList.workspaces.length > 0 ? (
-        <Select
-          label={copy.workspaceDir}
-          value={model.threadQuery.cwd || allWorkspacesValue}
-          options={workspaceOptions}
+      <View style={styles.toolbarGap}>
+        <SegmentedControl
+          segments={[
+            { value: "active", label: copy.recentThreads },
+            { value: "archived", label: copy.archivedThreads },
+          ]}
+          value={model.threadQuery.archived ? "archived" : "active"}
           onChange={(value) =>
             model.setThreadQuery((current) => ({
               ...current,
-              cwd: value === allWorkspacesValue ? "" : value,
+              archived: value === "archived",
             }))
           }
         />
-      ) : null}
+
+        <Input
+          value={model.threadQuery.search}
+          onChangeText={(text) =>
+            model.setThreadQuery((current) => ({ ...current, search: text }))
+          }
+          placeholder={copy.searchPlaceholder}
+          accessibilityLabel={copy.searchPlaceholder}
+          size="sm"
+        />
+      </View>
 
       {model.threadsList.error ? (
         <Text
@@ -119,122 +112,187 @@ export function ThreadListNative({
         </Text>
       ) : null}
 
-      {model.threadsList.threads.map((thread) => {
-        const selected = model.selectedThreadId === thread.id;
-        const busy = model.managingThreadId === thread.id;
-        return (
-          <View
-            key={thread.id}
-            style={[
-              styles.card,
-              {
-                backgroundColor: selected
-                  ? colors.accentContainer
-                  : colors.surfaceRaised,
-                borderColor: selected ? colors.accent : colors.separator,
-              },
-            ]}
-          >
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => onOpenThread(thread.id)}
-              style={styles.cardBody}
+      <View style={[styles.rows, { borderTopColor: colors.separator }]}>
+        {model.threadsList.threads.map((thread) => {
+          const busy = model.managingThreadId === thread.id;
+          const expandedActions = actionsThreadId === thread.id;
+          const relTime = formatRelativeTime(copy, thread.updatedAt);
+          const metaText = [
+            thread.cwd ? folderBaseName(thread.cwd) : null,
+            relTime,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+
+          return (
+            <View
+              key={thread.id}
+              style={[styles.row, { borderBottomColor: colors.separator }]}
             >
-              <Text
-                numberOfLines={1}
-                style={[typography.bodySemibold, { color: colors.text }]}
-              >
-                {thread.title || copy.untitledThread}
-              </Text>
-              {thread.preview ? (
-                <Text
-                  numberOfLines={2}
-                  style={[typography.caption, { color: colors.textSecondary }]}
-                >
-                  {thread.preview}
-                </Text>
+              {renamingId === thread.id ? (
+                <View style={styles.renameBox}>
+                  <Input
+                    value={renameDraft}
+                    onChangeText={setRenameDraft}
+                    placeholder={copy.renamePlaceholder}
+                    size="sm"
+                  />
+                  <View style={styles.actionRow}>
+                    <Button
+                      size="sm"
+                      fullWidth={false}
+                      disabled={busy}
+                      onPress={() => void commitRename(thread.id)}
+                    >
+                      {copy.save}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      fullWidth={false}
+                      onPress={() => setRenamingId(null)}
+                    >
+                      {copy.cancel}
+                    </Button>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.rowMain}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => onOpenThread(thread.id)}
+                    style={styles.rowBody}
+                  >
+                    <View style={styles.titleRow}>
+                      {thread.status !== "idle" ? (
+                        <Text
+                          style={[
+                            typography.footnote,
+                            {
+                              color:
+                                thread.status === "error"
+                                  ? colors.error
+                                  : colors.accent,
+                            },
+                          ]}
+                        >
+                          ● {threadStatusLabel(copy, thread.status)}
+                        </Text>
+                      ) : null}
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          typography.bodyMedium,
+                          styles.rowTitle,
+                          { color: colors.text },
+                        ]}
+                      >
+                        {thread.title || copy.untitledThread}
+                      </Text>
+                    </View>
+                    {thread.preview ? (
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          typography.caption,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        {thread.preview}
+                      </Text>
+                    ) : null}
+                    {metaText ? (
+                      <Text
+                        style={[
+                          typography.footnote,
+                          { color: colors.textTertiary },
+                        ]}
+                      >
+                        {metaText}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={copy.moreActions}
+                    onPress={() =>
+                      setActionsThreadId((current) =>
+                        current === thread.id ? null : thread.id,
+                      )
+                    }
+                    style={styles.moreBtn}
+                  >
+                    <Text
+                      style={[typography.body, { color: colors.textTertiary }]}
+                    >
+                      ···
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {expandedActions && renamingId !== thread.id ? (
+                <View style={styles.actionRow}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    fullWidth={false}
+                    disabled={busy}
+                    onPress={() => beginRename(thread)}
+                  >
+                    {copy.rename}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    fullWidth={false}
+                    disabled={busy}
+                    onPress={() => {
+                      setActionsThreadId(null);
+                      void model.manageThread(thread.id, "fork");
+                    }}
+                  >
+                    {copy.fork}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    fullWidth={false}
+                    disabled={busy}
+                    onPress={() => {
+                      setActionsThreadId(null);
+                      void model.manageThread(
+                        thread.id,
+                        thread.archived ? "unarchive" : "archive",
+                      );
+                    }}
+                  >
+                    {thread.archived ? copy.unarchive : copy.archive}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    fullWidth={false}
+                    disabled={busy}
+                    onPress={() => {
+                      setActionsThreadId(null);
+                      void model.deleteThread(thread.id);
+                    }}
+                  >
+                    {copy.deleteAction}
+                  </Button>
+                </View>
               ) : null}
-              <View style={styles.metaRow}>
-                {thread.status !== "idle" ? (
-                  <Text
-                    style={[
-                      typography.footnote,
-                      {
-                        color:
-                          thread.status === "error"
-                            ? colors.error
-                            : colors.accent,
-                      },
-                    ]}
-                  >
-                    {threadStatusLabel(copy, thread.status)}
-                  </Text>
-                ) : null}
-                {thread.cwd ? (
-                  <Text
-                    style={[typography.footnote, { color: colors.textTertiary }]}
-                  >
-                    {shortWorkspacePath(thread.cwd)}
-                  </Text>
-                ) : null}
-                {thread.model ? (
-                  <Text
-                    style={[typography.footnote, { color: colors.textTertiary }]}
-                  >
-                    {thread.model}
-                  </Text>
-                ) : null}
-                {thread.tokensUsed > 0 ? (
-                  <Text
-                    style={[typography.footnote, { color: colors.textTertiary }]}
-                  >
-                    {formatTokens(thread.tokensUsed)} {copy.tokensLabel}
-                  </Text>
-                ) : null}
-              </View>
-            </Pressable>
-            <View style={styles.actionRow}>
-              <Button
-                size="sm"
-                variant="ghost"
-                fullWidth={false}
-                disabled={busy}
-                onPress={() =>
-                  void model.manageThread(
-                    thread.id,
-                    thread.archived ? "unarchive" : "archive",
-                  )
-                }
-              >
-                {thread.archived ? copy.unarchive : copy.archive}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                fullWidth={false}
-                disabled={busy}
-                onPress={() => void model.manageThread(thread.id, "fork")}
-              >
-                {copy.fork}
-              </Button>
-              <Button
-                size="sm"
-                variant="danger"
-                fullWidth={false}
-                disabled={busy}
-                onPress={() => void model.deleteThread(thread.id)}
-              >
-                {copy.deleteAction}
-              </Button>
             </View>
-          </View>
-        );
-      })}
+          );
+        })}
+      </View>
 
       {model.threadsList.nextCursor ? (
         <Button
           size="sm"
-          variant="secondary"
+          variant="ghost"
           loading={model.threadsList.loadingMore}
           onPress={() => void model.threadsList.loadMore()}
         >
@@ -247,14 +305,24 @@ export function ThreadListNative({
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  content: { padding: spacing.md, gap: spacing.sm },
-  card: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: spacing.md,
+  content: { padding: spacing.md, gap: spacing.md },
+  toolbarGap: { gap: spacing.sm },
+  rows: { borderTopWidth: StyleSheet.hairlineWidth },
+  row: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: spacing.sm,
+    gap: spacing.xs,
+  },
+  rowMain: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
     gap: spacing.sm,
   },
-  cardBody: { gap: spacing.xs },
-  metaRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  rowBody: { flex: 1, gap: 3 },
+  titleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  rowTitle: { flex: 1 },
+  moreBtn: { paddingHorizontal: 8, paddingVertical: 2 },
+  renameBox: { gap: spacing.xs },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
 });

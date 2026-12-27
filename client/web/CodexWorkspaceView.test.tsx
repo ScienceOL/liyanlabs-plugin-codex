@@ -130,7 +130,7 @@ afterEach(() => {
 });
 
 describe("CodexWorkspaceView", () => {
-  it("renders workspace, handles approvals, polls running turns until completion, consumes reset credits, and polls login", async () => {
+  it("renders minimalist hub and thread view, collapses traces by default, handles approvals, polls turns, consumes reset credits, and polls login", async () => {
     let pollCount = 0;
     let loginChecks = 0;
     const actionsCalled: Array<{ toolName: string; args: Record<string, unknown> }> = [];
@@ -311,15 +311,50 @@ describe("CodexWorkspaceView", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Fix build pipeline")).toBeTruthy();
-      expect(screen.getByText("dev@liyanlabs.com")).toBeTruthy();
+      expect(screen.getByText(/dev@liyanlabs\.com/)).toBeTruthy();
       expect(screen.getByText("35% used")).toBeTruthy();
     });
+
+    fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+    await waitFor(() => {
+      expect(
+        actionsCalled.some(
+          (entry) =>
+            entry.toolName === "codex.quota.reset_consume" &&
+            entry.args.creditId === "credit-9",
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Trends" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign in via Device Code" }),
+    );
+    await waitFor(() => {
+      expect(screen.getByText("CODE-9999")).toBeTruthy();
+    });
+
+    await waitFor(
+      () => {
+        expect(loginChecks).toBeGreaterThanOrEqual(1);
+        expect(screen.getByText("Signed in successfully.")).toBeTruthy();
+      },
+      { timeout: 3000 },
+    );
 
     fireEvent.click(screen.getByText("Fix build pipeline"));
 
     await waitFor(() => {
+      expect(screen.getByRole("button", { name: "All threads" })).toBeTruthy();
       expect(screen.getByText("Allow npm run build")).toBeTruthy();
     });
+
+    const commandTrace = screen.getByRole("button", { name: /Command.*npm test/i });
+    expect(commandTrace.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("$ npm test")).toBeNull();
+    fireEvent.click(commandTrace);
+    expect(commandTrace.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("$ npm test")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     await waitFor(() => {
@@ -359,36 +394,16 @@ describe("CodexWorkspaceView", () => {
     });
     expect(pollCount).toBe(pollsAtCompletion);
 
-    fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+    fireEvent.click(screen.getByRole("button", { name: "Usage" }));
     await waitFor(() => {
-      expect(
-        actionsCalled.some(
-          (entry) =>
-            entry.toolName === "codex.quota.reset_consume" &&
-            entry.args.creditId === "credit-9",
-        ),
-      ).toBe(true);
+      expect(screen.getByRole("dialog", { name: "Usage" })).toBeTruthy();
+      expect(screen.getByText("dev@liyanlabs.com")).toBeTruthy();
     });
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Sign in via Device Code" }),
-    );
-    await waitFor(() => {
-      expect(screen.getByText("CODE-9999")).toBeTruthy();
-    });
-
-    await waitFor(
-      () => {
-        expect(loginChecks).toBeGreaterThanOrEqual(1);
-        expect(screen.getByText("Signed in successfully.")).toBeTruthy();
-      },
-      { timeout: 3000 },
-    );
 
     dispose();
   });
 
-  it("supports starting a thread, user_input approvals, thread management, and silent confirmation cancellation", async () => {
+  it("supports Hub quick-dispatch startThread, user_input approvals, row menu management, archived filter, and silent cancellation", async () => {
     const actionsCalled: Array<{ toolName: string; args: Record<string, unknown> }> = [];
     const readQueries: Array<{ toolName: string; args: Record<string, unknown> }> = [];
 
@@ -543,6 +558,22 @@ describe("CodexWorkspaceView", () => {
     });
     expect(screen.queryByText("Cancelled by user")).toBeNull();
 
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const renameInput = screen.getByPlaceholderText("New thread title");
+    fireEvent.change(renameInput, { target: { value: "Gateway audit" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(
+        actionsCalled.some(
+          (entry) =>
+            entry.toolName === "codex.thread.manage" &&
+            entry.args.action === "rename" &&
+            entry.args.name === "Gateway audit",
+        ),
+      ).toBe(true);
+    });
+
     fireEvent.click(screen.getByText("Inspect gateway"));
     await waitFor(() => {
       expect(screen.getByText("Which environment?")).toBeTruthy();
@@ -560,28 +591,18 @@ describe("CodexWorkspaceView", () => {
       ).toBe(true);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
-    const renameInput = screen.getByPlaceholderText("New thread title");
-    fireEvent.change(renameInput, { target: { value: "Gateway audit" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "All threads" }));
     await waitFor(() => {
-      expect(
-        actionsCalled.some(
-          (entry) =>
-            entry.toolName === "codex.thread.manage" &&
-            entry.args.action === "rename" &&
-            entry.args.name === "Gateway audit",
-        ),
-      ).toBe(true);
+      expect(screen.getByText("Inspect gateway")).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "New Thread" }));
+    fireEvent.click(screen.getByRole("button", { name: "Working directory" }));
     const cwdInput = screen.getByPlaceholderText(
       "Optional absolute path (defaults to workspace)",
     );
     fireEvent.change(cwdInput, { target: { value: "/workspace/new-app" } });
     const promptBox = screen.getByPlaceholderText(
-      "Ask Codex to inspect, edit, or run commands…",
+      "Dispatch a task to Codex, or pick a thread below…",
     );
     fireEvent.change(promptBox, { target: { value: "Scaffold API" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -594,6 +615,11 @@ describe("CodexWorkspaceView", () => {
             entry.args.prompt === "Scaffold API",
         ),
       ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "All threads" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Archived" })).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Archived" }));
