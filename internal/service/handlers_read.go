@@ -391,12 +391,14 @@ func (svc *Service) handleTaskStatus(ctx context.Context, rawArgs json.RawMessag
 		state = "running"
 	}
 	answer := ""
-	if turns, _, _, readErr := svc.sessionStore.ReadTurns(summary.RolloutPath, 0, 100); readErr == nil && len(turns) > 0 {
-		lastTurn := turns[len(turns)-1]
-		for idx := len(lastTurn.Items) - 1; idx >= 0; idx-- {
-			if lastTurn.Items[idx].Type == "agent_message" && lastTurn.Items[idx].Text != "" {
-				answer = shrinkText(lastTurn.Items[idx].Text, 8192)
-				break
+	if turns, _, _, readErr := svc.sessionStore.ReadTurns(summary.RolloutPath, 0, 10); readErr == nil && len(turns) > 0 {
+		for turnIdx := len(turns) - 1; turnIdx >= 0 && answer == ""; turnIdx-- {
+			items := turns[turnIdx].Items
+			for idx := len(items) - 1; idx >= 0; idx-- {
+				if items[idx].Type == "agent_message" && items[idx].Text != "" {
+					answer = shrinkText(items[idx].Text, 8192)
+					break
+				}
 			}
 		}
 	}

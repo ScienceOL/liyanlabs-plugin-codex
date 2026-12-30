@@ -738,4 +738,139 @@ describe("CodexWorkspaceView", () => {
     }
     expect(document.head.querySelector('style[data-liyan-codex="true"]')).toBeNull();
   });
+
+
+  it("renders markdown prose, groups long trace runs, and paginates earlier turns with tail offsets", async () => {
+    const readCalls: Array<Record<string, unknown>> = [];
+    const totalTurns = 25;
+    const makeTurn = (index: number) => ({
+      id: `turn-${index}`,
+      index,
+      status: "completed",
+      items:
+        index === 24
+          ? [
+              { id: `u-${index}`, type: "user_message", text: "请总结 **优化** 结果" },
+              { id: `r1-${index}`, type: "reasoning", summary: "**Checking** rollout" },
+              { id: `c1-${index}`, type: "command", command: "go test ./...", exitCode: 0, output: "ok" },
+              { id: `c2-${index}`, type: "command", command: "npm test", exitCode: 0, output: "pass" },
+              { id: `t1-${index}`, type: "tool_call", toolName: "read_file", arguments: { path: "README.md" }, result: "ok" },
+              { id: `a-${index}`, type: "agent_message", text: "## 完成\n\n- 支持 `Markdown`\n- [文档](https://example.com)" },
+            ]
+          : [
+              { id: `u-${index}`, type: "user_message", text: `User turn ${index}` },
+              { id: `a-${index}`, type: "agent_message", text: `Assistant turn ${index}` },
+            ],
+    });
+
+    const { ctx } = createMockContext(
+      async (input) => {
+        if (input.toolName === "codex.overview") {
+          return jsonResult({
+            runtime: { available: true, version: "0.174.0", appServerSupported: true },
+            defaultHomeId: "default",
+            homes: [{ homeId: "default", label: "Default", kind: "default", profiles: [], authMode: "chatgpt" }],
+          });
+        }
+        if (input.toolName === "codex.account.status") {
+          return jsonResult({
+            homeId: "default",
+            authMode: "chatgpt",
+            codexHeld: false,
+            localStats: { totalThreads: 1, totalTokens: 5000, activeThreads: 0 },
+            fetchedAt: "2026-12-21T02:00:00Z",
+          });
+        }
+        if (input.toolName === "codex.threads.list") {
+          return jsonResult({
+            homeId: "default",
+            threads: [
+              {
+                id: "thr-paginated",
+                title: "Long conversation",
+                preview: "Long conversation",
+                cwd: "/work/repo",
+                model: "gpt-5.4",
+                createdAt: "2026-12-21T00:00:00Z",
+                updatedAt: "2026-12-21T02:00:00Z",
+                archived: false,
+                tokensUsed: 5000,
+                status: "idle",
+                activeExternal: false,
+              },
+            ],
+            workspaces: ["/work/repo"],
+            total: 1,
+          });
+        }
+        if (input.toolName === "codex.models.list") {
+          return jsonResult({ homeId: "default", models: [] });
+        }
+        if (input.toolName === "codex.thread.read") {
+          readCalls.push(input.arguments ?? {});
+          const turnOffset =
+            typeof input.arguments?.turnOffset === "number"
+              ? input.arguments.turnOffset
+              : 0;
+          const limit =
+            typeof input.arguments?.limit === "number"
+              ? input.arguments.limit
+              : 20;
+          const end = Math.max(0, totalTurns - turnOffset);
+          const start = Math.max(0, end - limit);
+          const turns = [];
+          for (let i = start; i < end; i++) {
+            turns.push(makeTurn(i));
+          }
+          return jsonResult({
+            homeId: "default",
+            thread: {
+              id: "thr-paginated",
+              title: "Long conversation",
+              preview: "Long conversation",
+              cwd: "/work/repo",
+              model: "gpt-5.4",
+              createdAt: "2026-12-21T00:00:00Z",
+              updatedAt: "2026-12-21T02:00:00Z",
+              archived: false,
+              tokensUsed: 5000,
+              status: "idle",
+              activeExternal: false,
+            },
+            turns,
+            totalTurns,
+            hasMore: start > 0,
+            pendingApprovals: [],
+          });
+        }
+        return jsonResult({});
+      },
+      async () => jsonResult({}),
+    );
+
+    registerCodexResources(ctx);
+
+    render(<CodexWorkspaceView context={ctx} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Long conversation/i }));
+    expect(await screen.findByRole("heading", { name: "完成" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "文档" }).getAttribute("href")).toBe(
+      "https://example.com",
+    );
+
+    const groupButton = screen.getByRole("button", { name: /4 steps/i });
+    expect(groupButton.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(groupButton);
+    expect(groupButton.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: /Command.*go test/i })).toBeTruthy();
+
+    const loadEarlierBtn = screen.getByRole("button", {
+      name: /Load earlier turns \(5 earlier\)/i,
+    });
+    fireEvent.click(loadEarlierBtn);
+    expect(await screen.findByText("Assistant turn 0")).toBeTruthy();
+    expect(readCalls[0]?.turnOffset).toBeUndefined();
+    expect(readCalls[1]?.turnOffset).toBe(20);
+    expect(readCalls[1]?.limit).toBe(5);
+  });
 });

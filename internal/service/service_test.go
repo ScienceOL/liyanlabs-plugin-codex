@@ -293,3 +293,50 @@ func TestSandboxAndApprovalWireMappings(tester *testing.T) {
 		tester.Fatalf("expected on-request, got %q", got)
 	}
 }
+
+
+func TestBoundThreadReadPreservesRecentProseBeforeDroppingOldTurns(tester *testing.T) {
+	longProse := strings.Repeat("详细分析历史对话渲染架构与性能指标。", 180)
+	hugeOutput := strings.Repeat("verbose log line\n", 1500)
+	turns := make([]ThreadTurnDTO, 0, 20)
+	for idx := 0; idx < 20; idx++ {
+		turns = append(turns, ThreadTurnDTO{
+			ID:     "turn-" + string(rune('a'+idx)),
+			Index:  idx,
+			Status: "completed",
+			Items: []ThreadItemDTO{
+				{ID: "u", Type: "user_message", Text: "User prompt"},
+				{ID: "c", Type: "command", Command: "go test ./...", Output: hugeOutput},
+				{ID: "a", Type: "agent_message", Text: longProse},
+			},
+		})
+	}
+
+	bounded := BoundThreadReadDTO(ThreadReadDTO{
+		HomeID:     "default",
+		Thread:     ThreadSummaryDTO{ID: "thr-big"},
+		Turns:      turns,
+		TotalTurns: 20,
+		HasMore:    false,
+	})
+	raw, _ := json.Marshal(bounded)
+	if len(raw) > MaxPayloadBytes {
+		tester.Fatalf("expected payload <= %d, got %d", MaxPayloadBytes, len(raw))
+	}
+	if len(bounded.Turns) == 0 {
+		tester.Fatalf("expected at least one turn kept")
+	}
+	latest := bounded.Turns[len(bounded.Turns)-1]
+	if latest.Index != 19 {
+		tester.Fatalf("expected newest turn 19 preserved, got %d", latest.Index)
+	}
+	var latestAgentText string
+	for _, item := range latest.Items {
+		if item.Type == "agent_message" {
+			latestAgentText = item.Text
+		}
+	}
+	if latestAgentText != longProse {
+		tester.Fatalf("expected latest assistant prose intact (len %d), got len %d", len(longProse), len(latestAgentText))
+	}
+}

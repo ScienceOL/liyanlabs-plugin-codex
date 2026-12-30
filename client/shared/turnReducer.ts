@@ -176,9 +176,12 @@ export function applyPollEvents(
     targetIndex === -1 &&
     (poll.events.length > 0 || poll.state === "running")
   ) {
+    const lastLoadedIndex =
+      turns.length > 0 ? turns[turns.length - 1]!.index : -1;
+    const nextIndex = Math.max(current.totalTurns, lastLoadedIndex + 1);
     const created: CodexThreadTurn = {
       id: targetTurnId,
-      index: turns.length,
+      index: nextIndex,
       status: poll.state,
       items: [],
       startedAt: new Date().toISOString(),
@@ -257,7 +260,10 @@ export function applyPollEvents(
         updatedAt: new Date().toISOString(),
       },
       turns,
-      totalTurns: Math.max(current.totalTurns, turns.length),
+      totalTurns: Math.max(
+        current.totalTurns,
+        turns.length > 0 ? turns[turns.length - 1]!.index + 1 : turns.length,
+      ),
       activeTurn,
       pendingApprovals,
     },
@@ -284,9 +290,16 @@ export function appendOptimisticTurn(
     type: "user_message",
     text: input.prompt,
   };
+  const lastLoadedIndex =
+    current && current.turns.length > 0
+      ? current.turns[current.turns.length - 1]!.index
+      : -1;
+  const nextIndex = current
+    ? Math.max(current.totalTurns, lastLoadedIndex + 1)
+    : 0;
   const nextTurn: CodexThreadTurn = {
     id: input.turnId,
-    index: current ? current.turns.length : 0,
+    index: nextIndex,
     status: "running",
     model: input.model,
     startedAt: nowIso,
@@ -308,7 +321,10 @@ export function appendOptimisticTurn(
         updatedAt: nowIso,
       },
       turns,
-      totalTurns: Math.max(current.totalTurns, turns.length),
+      totalTurns:
+        existingIndex === -1
+          ? Math.max(current.totalTurns, nextIndex + 1)
+          : current.totalTurns,
       activeTurn: {
         turnId: input.turnId,
         state: "running",

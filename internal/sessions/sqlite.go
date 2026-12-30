@@ -345,8 +345,12 @@ func scanThreadSummary(rows *sql.Rows) (ThreadSummary, error) {
 	if err != nil {
 		return ThreadSummary{}, err
 	}
-	resolvedTitle := firstNonBlank(name, title, truncatePreview(firstUserMsg, 80), truncatePreview(preview, 80))
-	resolvedPreview := firstNonBlank(preview, firstUserMsg, title)
+	cleanName := strings.TrimSpace(name)
+	cleanTitle := normalizeUserMessageText(title)
+	cleanFirstUser := normalizeUserMessageText(firstUserMsg)
+	cleanPreview := normalizeUserMessageText(preview)
+	resolvedTitle := firstNonBlank(cleanName, truncatePreview(cleanTitle, 80), truncatePreview(cleanFirstUser, 80), truncatePreview(cleanPreview, 80))
+	resolvedPreview := firstNonBlank(cleanPreview, cleanFirstUser, cleanTitle, cleanName)
 	return ThreadSummary{
 		ID:              threadID,
 		Title:           resolvedTitle,

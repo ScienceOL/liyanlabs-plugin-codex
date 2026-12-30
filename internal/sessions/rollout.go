@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	maxItemTextBytes   = 8192
-	maxItemOutputBytes = 6144
-	maxItemDiffBytes   = 8192
+	maxItemTextBytes   = 32768
+	maxItemOutputBytes = 12288
+	maxItemDiffBytes   = 16384
+	maxTurnCacheItems  = 64
 )
 
 type TokenUsage struct {
@@ -78,17 +79,30 @@ type cachedRolloutMeta struct {
 	meta        rolloutMeta
 }
 
+type cachedRolloutTurns struct {
+	modTimeNano int64
+	size        int64
+	lastAccess  int64
+	turns       []ThreadTurn
+}
+
 type Store struct {
 	mu        sync.Mutex
 	metaCache map[string]cachedRolloutMeta
+	turnCache map[string]cachedRolloutTurns
+	accessSeq int64
 }
 
 func NewStore() *Store {
 	return &Store{
 		metaCache: map[string]cachedRolloutMeta{},
+		turnCache: map[string]cachedRolloutTurns{},
 	}
 }
 
+// ReadTurns returns turns using tail-offset pagination: turnOffset=0 reads the
+// newest `limit` turns in chronological order, and higher turnOffset walks
+// backwards toward turn 0. HasMore reports whether earlier turns remain.
 func (store *Store) ReadTurns(rolloutPath string, turnOffset int, limit int) ([]ThreadTurn, int, bool, error) {
 	if rolloutPath == "" {
 		return []ThreadTurn{}, 0, false, nil
@@ -102,22 +116,98 @@ func (store *Store) ReadTurns(rolloutPath string, turnOffset int, limit int) ([]
 	if turnOffset < 0 {
 		turnOffset = 0
 	}
-	turns, err := parseRolloutTurns(rolloutPath)
+	turns, err := store.loadRolloutTurns(rolloutPath)
 	if err != nil {
 		return nil, 0, false, err
 	}
 	totalTurns := len(turns)
-	if turnOffset >= totalTurns {
+	if totalTurns == 0 || turnOffset >= totalTurns {
 		return []ThreadTurn{}, totalTurns, false, nil
 	}
-	endIdx := turnOffset + limit
-	hasMore := false
-	if endIdx < totalTurns {
-		hasMore = true
-	} else {
-		endIdx = totalTurns
+	endIdx := totalTurns - turnOffset
+	startIdx := endIdx - limit
+	if startIdx < 0 {
+		startIdx = 0
 	}
-	return turns[turnOffset:endIdx], totalTurns, hasMore, nil
+	hasMore := startIdx > 0
+	return cloneTurnSlice(turns[startIdx:endIdx]), totalTurns, hasMore, nil
+}
+
+func (store *Store) loadRolloutTurns(rolloutPath string) ([]ThreadTurn, error) {
+	info, err := os.Stat(rolloutPath)
+	if err != nil {
+		return nil, err
+	}
+	modNano := info.ModTime().UnixNano()
+	size := info.Size()
+
+	store.mu.Lock()
+	if cached, exists := store.turnCache[rolloutPath]; exists && cached.modTimeNano == modNano && cached.size == size {
+		store.accessSeq++
+		cached.lastAccess = store.accessSeq
+		store.turnCache[rolloutPath] = cached
+		turns := cached.turns
+		store.mu.Unlock()
+		return turns, nil
+	}
+	store.mu.Unlock()
+
+	turns, err := parseRolloutTurns(rolloutPath)
+	if err != nil {
+		return nil, err
+	}
+
+	store.mu.Lock()
+	if len(store.turnCache) >= maxTurnCacheItems {
+		evictOldestTurnCacheEntry(store.turnCache)
+	}
+	store.accessSeq++
+	store.turnCache[rolloutPath] = cachedRolloutTurns{
+		modTimeNano: modNano,
+		size:        size,
+		lastAccess:  store.accessSeq,
+		turns:       turns,
+	}
+	store.mu.Unlock()
+	return turns, nil
+}
+
+func evictOldestTurnCacheEntry(cache map[string]cachedRolloutTurns) {
+	oldestKey := ""
+	var oldestAccess int64
+	for key, entry := range cache {
+		if oldestKey == "" || entry.lastAccess < oldestAccess {
+			oldestKey = key
+			oldestAccess = entry.lastAccess
+		}
+	}
+	if oldestKey != "" {
+		delete(cache, oldestKey)
+	}
+}
+
+func cloneTurnSlice(src []ThreadTurn) []ThreadTurn {
+	out := make([]ThreadTurn, len(src))
+	for idx, turn := range src {
+		copied := turn
+		if len(turn.Items) > 0 {
+			copied.Items = make([]TurnItem, len(turn.Items))
+			for itemIdx, item := range turn.Items {
+				copiedItem := item
+				if item.ExitCode != nil {
+					code := *item.ExitCode
+					copiedItem.ExitCode = &code
+				}
+				copied.Items[itemIdx] = copiedItem
+			}
+		}
+		if turn.Usage != nil {
+			usageCopy := *turn.Usage
+			copied.Usage = &usageCopy
+		}
+		out[idx] = copied
+	}
+	return out
 }
 
 func (store *Store) inspectRolloutMeta(rolloutPath string) rolloutMeta {
@@ -276,9 +366,11 @@ func scanRolloutMetadata(rolloutPath string, info os.FileInfo) rolloutMeta {
 						case "task_complete", "turn_complete", "turn_aborted":
 							lastTaskOpen = false
 						case "user_message":
-							if meta.Preview == "" && strings.TrimSpace(eventPayload.Message) != "" {
-								meta.Preview = truncatePreview(eventPayload.Message, 240)
-								meta.Title = truncatePreview(eventPayload.Message, 80)
+							if meta.Preview == "" {
+								if clean := normalizeUserMessageText(eventPayload.Message); clean != "" {
+									meta.Preview = truncatePreview(clean, 240)
+									meta.Title = truncatePreview(clean, 80)
+								}
 							}
 						case "token_count":
 							if eventPayload.Info != nil && eventPayload.Info.TotalTokenUsage != nil {
@@ -350,6 +442,8 @@ func parseRolloutTurns(rolloutPath string) ([]ThreadTurn, error) {
 		return prefix + "-" + strconv.Itoa(itemCounter)
 	}
 
+	// Deduplicates identical event_msg and response_item records even when
+	// reasoning or tool items interleave between them within the same turn.
 	appendUniqueItem := func(turn *ThreadTurn, item TurnItem, dedupKey string) int {
 		if dedupKey != "" {
 			if _, exists := seenCheckpoints[dedupKey]; exists {
@@ -357,10 +451,16 @@ func parseRolloutTurns(rolloutPath string) ([]ThreadTurn, error) {
 			}
 			seenCheckpoints[dedupKey] = struct{}{}
 		}
-		if len(turn.Items) > 0 {
-			prev := turn.Items[len(turn.Items)-1]
-			if prev.Type == item.Type && prev.Text != "" && prev.Text == item.Text && prev.Summary == item.Summary {
-				return len(turn.Items) - 1
+		if item.Text != "" || item.Summary != "" {
+			for idx := len(turn.Items) - 1; idx >= 0; idx-- {
+				prev := turn.Items[idx]
+				if prev.Type != item.Type {
+					continue
+				}
+				if prev.Text == item.Text && prev.Summary == item.Summary {
+					return idx
+				}
+				break
 			}
 		}
 		turn.Items = append(turn.Items, item)
@@ -425,12 +525,16 @@ func parseRolloutTurns(rolloutPath string) ([]ThreadTurn, error) {
 								currentTurn = nil
 							}
 						case "user_message":
-							if strings.TrimSpace(eventPayload.Message) != "" {
+							if clean := normalizeUserMessageText(eventPayload.Message); clean != "" {
+								if currentTurn != nil && hasAssistantOutput(currentTurn) {
+									currentTurn.Status = "completed"
+									currentTurn = nil
+								}
 								turn := ensureTurn(line.Timestamp, "")
 								appendUniqueItem(turn, TurnItem{
 									ID:   nextItemID("user"),
 									Type: "user_message",
-									Text: boundString(eventPayload.Message, maxItemTextBytes),
+									Text: boundString(clean, maxItemTextBytes),
 								}, "")
 							}
 						case "agent_message":
@@ -439,7 +543,7 @@ func parseRolloutTurns(rolloutPath string) ([]ThreadTurn, error) {
 								appendUniqueItem(turn, TurnItem{
 									ID:   nextItemID("agent"),
 									Type: "agent_message",
-									Text: boundString(eventPayload.Message, maxItemTextBytes),
+									Text: boundString(strings.TrimSpace(eventPayload.Message), maxItemTextBytes),
 								}, "")
 							}
 						case "agent_reasoning":
@@ -448,7 +552,7 @@ func parseRolloutTurns(rolloutPath string) ([]ThreadTurn, error) {
 								appendUniqueItem(turn, TurnItem{
 									ID:      nextItemID("reason"),
 									Type:    "reasoning",
-									Summary: boundString(eventPayload.Text, maxItemTextBytes),
+									Summary: boundString(strings.TrimSpace(eventPayload.Text), maxItemTextBytes),
 								}, "")
 							}
 						case "token_count":
@@ -491,8 +595,8 @@ func parseRolloutTurns(rolloutPath string) ([]ThreadTurn, error) {
 						switch respPayload.Type {
 						case "message":
 							if respPayload.Role == "user" {
-								text := extractMessageContentText(respPayload.Content)
-								if text != "" && !isBoilerplateUserContext(text) {
+								rawText := extractMessageContentText(respPayload.Content)
+								if clean := normalizeUserMessageText(rawText); clean != "" {
 									if currentTurn != nil && hasAssistantOutput(currentTurn) {
 										currentTurn.Status = "completed"
 										currentTurn = nil
@@ -505,7 +609,7 @@ func parseRolloutTurns(rolloutPath string) ([]ThreadTurn, error) {
 									appendUniqueItem(turn, TurnItem{
 										ID:   firstNonBlank(respPayload.ID, nextItemID("user")),
 										Type: "user_message",
-										Text: boundString(text, maxItemTextBytes),
+										Text: boundString(clean, maxItemTextBytes),
 									}, dedupKey)
 								}
 							} else if respPayload.Role == "assistant" {
@@ -666,153 +770,3 @@ func extractThreadIDFromFilename(filePath string) string {
 	return base
 }
 
-func extractUserMessageFromResponseItem(payload json.RawMessage) string {
-	var item struct {
-		Type    string          `json:"type"`
-		Role    string          `json:"role"`
-		Content json.RawMessage `json:"content"`
-	}
-	if json.Unmarshal(payload, &item) != nil || item.Type != "message" || item.Role != "user" {
-		return ""
-	}
-	text := extractMessageContentText(item.Content)
-	if isBoilerplateUserContext(text) {
-		return ""
-	}
-	return text
-}
-
-func extractMessageContentText(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var plain string
-	if json.Unmarshal(raw, &plain) == nil {
-		return strings.TrimSpace(plain)
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return ""
-	}
-	segments := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if trimmed := strings.TrimSpace(part.Text); trimmed != "" {
-			segments = append(segments, trimmed)
-		}
-	}
-	return strings.Join(segments, "\n")
-}
-
-func extractReasoningSummary(summaryRaw json.RawMessage, contentRaw json.RawMessage) string {
-	text := extractMessageContentText(summaryRaw)
-	if text != "" {
-		return text
-	}
-	return extractMessageContentText(contentRaw)
-}
-
-func isBoilerplateUserContext(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	return strings.HasPrefix(trimmed, "# AGENTS.md instructions") ||
-		strings.HasPrefix(trimmed, "<environment_context>") ||
-		strings.HasPrefix(trimmed, "<INSTRUCTIONS>")
-}
-
-func hasAssistantOutput(turn *ThreadTurn) bool {
-	for _, item := range turn.Items {
-		if item.Type == "agent_message" || item.Type == "command" || item.Type == "tool_call" {
-			return true
-		}
-	}
-	return false
-}
-
-func buildFunctionCallItem(name string, rawArgs string, itemID string) TurnItem {
-	var parsedArgs map[string]any
-	_ = json.Unmarshal([]byte(rawArgs), &parsedArgs)
-	lowerName := strings.ToLower(strings.TrimSpace(name))
-	if lowerName == "exec_command" || lowerName == "shell" || lowerName == "shell_command" || lowerName == "container.exec" {
-		cmdText := ""
-		if parsedArgs != nil {
-			if cmdStr, ok := parsedArgs["cmd"].(string); ok {
-				cmdText = cmdStr
-			} else if cmdStr, ok := parsedArgs["command"].(string); ok {
-				cmdText = cmdStr
-			} else if cmdList, ok := parsedArgs["command"].([]any); ok {
-				parts := make([]string, 0, len(cmdList))
-				for _, part := range cmdList {
-					if strPart, ok := part.(string); ok {
-						parts = append(parts, strPart)
-					}
-				}
-				cmdText = strings.Join(parts, " ")
-			}
-		}
-		return TurnItem{
-			ID:      itemID,
-			Type:    "command",
-			Command: boundString(cmdText, 1024),
-			Status:  "completed",
-		}
-	}
-	var argVal any = boundString(rawArgs, 2048)
-	if parsedArgs != nil {
-		argVal = parsedArgs
-	}
-	return TurnItem{
-		ID:        itemID,
-		Type:      "tool_call",
-		ToolName:  name,
-		Arguments: argVal,
-		Status:    "completed",
-	}
-}
-
-func buildCustomToolItem(name string, rawInput string, itemID string) TurnItem {
-	if strings.EqualFold(strings.TrimSpace(name), "apply_patch") {
-		return TurnItem{
-			ID:     itemID,
-			Type:   "file_change",
-			Diff:   boundString(rawInput, maxItemDiffBytes),
-			Status: "completed",
-		}
-	}
-	return TurnItem{
-		ID:        itemID,
-		Type:      "tool_call",
-		ToolName:  name,
-		Arguments: boundString(rawInput, 2048),
-		Status:    "completed",
-	}
-}
-
-func parseExitCodeFromOutput(output string) (int, bool) {
-	for _, prefix := range []string{"Process exited with code ", "Exit code: "} {
-		idx := strings.Index(output, prefix)
-		if idx < 0 {
-			continue
-		}
-		rest := output[idx+len(prefix):]
-		endIdx := 0
-		for endIdx < len(rest) && (rest[endIdx] == '-' || (rest[endIdx] >= '0' && rest[endIdx] <= '9')) {
-			endIdx++
-		}
-		if endIdx > 0 {
-			if parsed, err := strconv.Atoi(rest[:endIdx]); err == nil {
-				return parsed, true
-			}
-		}
-	}
-	return 0, false
-}
-
-func boundString(text string, maxBytes int) string {
-	if len(text) <= maxBytes {
-		return text
-	}
-	truncated := text[:maxBytes]
-	return truncated + "\n...[truncated]"
-}

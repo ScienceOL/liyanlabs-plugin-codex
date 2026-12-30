@@ -210,15 +210,16 @@ export function useCodexConversation({
   const loadEarlierTurns = useCallback(async () => {
     if (!available || !threadRead || !threadRead.hasMore) return;
     if (loadingEarlier) return;
+    const earliestIndex = threadRead.turns[0]?.index ?? 0;
+    if (earliestIndex <= 0) return;
     const controller = actionControllerRef.current;
     if (!controller || controller.signal.aborted) return;
     setLoadingEarlier(true);
-    const nextOffset = Math.max(0, threadRead.turns[0]?.index ?? 0);
-    const offset = Math.max(0, nextOffset - pageSize);
-    const limit = Math.max(1, nextOffset - offset);
+    const tailOffset = Math.max(0, threadRead.totalTurns - earliestIndex);
+    const limit = Math.min(pageSize, earliestIndex);
     const args: Record<string, unknown> = {
       threadId: threadRead.thread.id,
-      turnOffset: offset,
+      turnOffset: tailOffset,
       limit,
     };
     if (homeId) args.homeId = homeId;
@@ -237,10 +238,13 @@ export function useCodexConversation({
         if (!current || current.thread.id !== older.thread.id) return current;
         const seen = new Set(current.turns.map((turn) => turn.id));
         const prepended = older.turns.filter((turn) => !seen.has(turn.id));
+        const merged = [...prepended, ...current.turns];
+        const nextEarliest = merged[0]?.index ?? 0;
         return {
           ...current,
-          turns: [...prepended, ...current.turns],
-          hasMore: offset > 0 && older.hasMore,
+          totalTurns: Math.max(current.totalTurns, older.totalTurns),
+          turns: merged,
+          hasMore: older.hasMore && nextEarliest > 0,
         };
       });
     } catch (caught) {

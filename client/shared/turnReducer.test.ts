@@ -143,4 +143,44 @@ describe("applyPollEvents", () => {
     expect(optimistic.activeTurn?.state).toBe("running");
     expect(optimistic.turns[0]?.items[0]?.text).toBe("Build widget");
   });
+
+
+  it("preserves monotonic turn indices and totalTurns on tail-sliced threads", () => {
+    const tailSlice: CodexThreadRead = {
+      homeId: "default",
+      thread: {
+        id: "thr-tail",
+        title: "Long",
+        preview: "Long",
+        cwd: "/work",
+        createdAt: "2026-12-21T00:00:00Z",
+        updatedAt: "2026-12-21T01:00:00Z",
+        archived: false,
+        tokensUsed: 1000,
+        status: "idle",
+        activeExternal: false,
+      },
+      turns: [
+        {
+          id: "turn-99",
+          index: 99,
+          status: "completed",
+          items: [{ id: "u99", type: "user_message", text: "msg 99" }],
+        },
+      ],
+      totalTurns: 100,
+      hasMore: true,
+      pendingApprovals: [],
+    };
+
+    const withOptimistic = appendOptimisticTurn(tailSlice, {
+      homeId: "default",
+      threadId: "thr-tail",
+      turnId: "turn-100",
+      cursor: 0,
+      prompt: "new prompt",
+    });
+    expect(withOptimistic.turns[1]?.index).toBe(100);
+    expect(withOptimistic.totalTurns).toBe(101);
+  });
 });

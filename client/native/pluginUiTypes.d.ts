@@ -28,12 +28,19 @@ export interface TextProps {
   children?: ReactNode;
   numberOfLines?: number;
   selectable?: boolean;
+  onPress?: () => void;
   accessibilityRole?: string;
 }
 
 export function Text(props: TextProps): ReactNode;
 
+export interface ScrollViewHandle {
+  scrollToEnd?: (options?: { animated?: boolean }) => void;
+}
+
 export interface ScrollViewProps {
+  ref?: { current: ScrollViewHandle | null };
+  onContentSizeChange?: (width: number, height: number) => void;
   style?: StyleValue;
   contentContainerStyle?: StyleValue;
   horizontal?: boolean;
