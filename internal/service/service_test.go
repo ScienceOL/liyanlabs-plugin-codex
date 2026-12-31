@@ -294,7 +294,6 @@ func TestSandboxAndApprovalWireMappings(tester *testing.T) {
 	}
 }
 
-
 func TestBoundThreadReadPreservesRecentProseBeforeDroppingOldTurns(tester *testing.T) {
 	longProse := strings.Repeat("详细分析历史对话渲染架构与性能指标。", 180)
 	hugeOutput := strings.Repeat("verbose log line\n", 1500)

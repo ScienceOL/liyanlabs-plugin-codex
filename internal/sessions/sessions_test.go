@@ -147,7 +147,6 @@ func TestSQLiteListPaginationZstdRolloutAndDelete(tester *testing.T) {
 	}
 }
 
-
 func TestReadTurnsTailPaginationCacheUTF8DedupeAndUnwrap(tester *testing.T) {
 	homeDir := tester.TempDir()
 	rolloutPath := filepath.Join(homeDir, "rollout-tail.jsonl")
@@ -259,4 +258,3 @@ func TestReadTurnsTailPaginationCacheUTF8DedupeAndUnwrap(tester *testing.T) {
 		tester.Fatalf("expected cache invalidation on append, got total=%d len=%d err=%v", newTotal, len(latest), err)
 	}
 }
-
